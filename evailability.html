@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.51.1"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.52.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -2741,18 +2741,39 @@ async function api(path, body, timeoutMs, retry = true) {
   const release = await netSlot(netPrio(path));
   try { return await apiNow(path, body, timeoutMs, retry); } finally { release(); }
 }
+// Back from the background (0.52, Remco 28 Nov: "server not reachable" right after reopening, with signal):
+// iOS cuts requests that were running when the app went away ("Load failed" on return), and the first
+// requests after waking can fail while its network wakes up. Near a wake-up a failed request waits until
+// the app is in view and tries up to 3 more times (1, 2, 4 s) before it counts as offline.
+let appShownAt = Date.now(), appHiddenAt = 0;
+document.addEventListener("visibilitychange", () => { if (document.hidden) appHiddenAt = Date.now(); else appShownAt = Date.now(); });
+addEventListener("pageshow", () => { appShownAt = Date.now(); });
+const WAKE_GRACE_MS = 10000;
+const whenVisible = () => (document.hidden ? new Promise((r) => {
+  const go = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", go); r(); } };
+  document.addEventListener("visibilitychange", go);
+}) : Promise.resolve());
 async function apiNow(path, body, timeoutMs, retry = true) {
   const headers = { "X-Access": accessToken() };
   const opts = body
     ? { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) }
     : { headers };
-  let res;
+  let res, woke = 0;
   for (let attempt = 0; ; attempt++) {
     // With a timeout, a request that hangs (network switch, app in the background) is given up.
     const ctl = timeoutMs ? new AbortController() : null;
     const timer = ctl && setTimeout(() => ctl.abort(), timeoutMs);
+    const startedAt = Date.now();
     try { res = await fetch(WORKER + withDevice(path), ctl ? { ...opts, signal: ctl.signal } : opts); setOffline(false); break; }
     catch (e) {
+      // Cut off by the background, or failed in the first seconds after coming back: not offline (yet).
+      const wake = document.hidden || appHiddenAt >= startedAt || Date.now() - appShownAt < WAKE_GRACE_MS;
+      if (wake && retry && woke < 3) {
+        await whenVisible();
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** woke++));
+        attempt--; // doesn't use up the normal retry
+        continue;
+      }
       if (attempt >= 1 || !retry) { setOffline(true); throw new Error("Couldn’t reach the server. Please try again in a moment."); }
       await new Promise((r) => setTimeout(r, 2000));
     }
@@ -7023,16 +7044,41 @@ function orderSites(sites) {
 // close: the two sides of a motorway the route doesn't follow (Fastned Eigenblok and Molenkamp on the
 // A15, 165 m apart, seen from the A2: both "left" of the route, so they shared one row; Remco, 28 Nov).
 const twoSites = (a, b) => brandKey(a) === brandKey(b) && a.status?.liveId && b.status?.liveId && a.status.liveId !== b.status.liveId;
+// The distinctive words of a charger's site name (own name, service area, NDW's name; not the town, the
+// brand, road numbers or words like "verzorgingsplaats"/"oost"). Two brands at one service area often
+// share one ("De Kroon"), even when their pins are further apart than SITE_KM (0.52, Remco 28 Nov).
+const NAME_JOIN_KM = 0.6;
+const NAME_SKIP = /^(de|het|den|der|van|aan|op|bij|the|la|le|les|di|du|des|am|an|im|zum|zur|und|en|et|[aebn]\d+|\d.*|oost|west|noord|zuid|north|south|east|ost|nord|sud|süd|links|rechts|verzorgingsplaats|parkeerplaats|tankstation|service|services|area|rest|station|charging|laadstation|laadplein|snelladen|snellader|rastplatz|raststätte|rasthof|autohof|aire|hub|park|plaza|fast|supercharger|recharge|rijksweg|highway|motorway|autobahn|snelweg|weg|straat)$/i;
+function wordsOf(text) {
+  const w = new Set();
+  for (const x of String(text || "").replace(BRAND_WORDS, "").toLowerCase().split(/[^\p{L}\d']+/u)) if (x.length >= 4 && !NAME_SKIP.test(x)) w.add(x);
+  return w;
+}
+function siteWords(s) {
+  const w = new Set();
+  for (const c of nameCandidates(s).list) if (!/town|brand/.test(c.src)) for (const x of wordsOf(c.name)) w.add(x);
+  return w;
+}
+const shares = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
 function sitesOf(stations) {
   const sites = [];
   for (const s of stations) {
-    const side = sideOf(s) || s._exitSide || null;
+    const own = sideOf(s); // the side of the road the route drives (null beyond an exit)
+    const side = own || s._exitSide || null;
+    const words = siteWords(s), live = wordsOf(placeLike(s.liveName));
     // The nearest of the last few rows on the same side, without a charger of this brand at another site.
     let site = null, best = Infinity;
     for (const x of sites.slice(-3)) {
       const d = distKm(x.members[0], s);
-      if (d > SITE_KM || d >= best || (sideOf(x.members[0]) || x.members[0]._exitSide || null) !== side) continue;
+      if (d >= best || (sideOf(x.members[0]) || x.members[0]._exitSide || null) !== side) continue;
       if (x.members.some((m) => twoSites(m, s))) continue;
+      // A shared site name joins up to 600 m, but only beside the road you drive: beyond an exit both
+      // sides of another motorway count as one side, and NDW often names both sides the same.
+      const named = own && x.members.some((m) => shares(words, siteWords(m)));
+      if (d > (named ? NAME_JOIN_KM : SITE_KM)) continue;
+      // Beyond an exit, two NDW site names without a word in common are two sites (Eigenblok / Molenkamp
+      // with another brand at one of them).
+      if (!own && live.size && x.members.some((m) => { const o = wordsOf(placeLike(m.liveName)); return o.size && !shares(live, o); })) continue;
       site = x; best = d;
     }
     if (site) site.members.push(s); else sites.push({ members: [s] });
@@ -7601,6 +7647,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.52", date: "2026-11-28", title: { en: "One row per service area", nl: "Eén rij per verzorgingsplaats", pt: "Uma linha por área de serviço" },
+    items: { en: ["Brands at the same service area share one row when their names match, also when their chargers are a few hundred metres apart.", "Back from the background: no more “Couldn’t reach the server” while the phone’s connection wakes up; the app tries again for a few seconds first."],
+      nl: ["Merken op dezelfde verzorgingsplaats delen één rij als hun namen overeenkomen, ook als hun laders een paar honderd meter uit elkaar staan.", "Terug uit de achtergrond: geen “Kon de server niet bereiken” meer terwijl de verbinding van je telefoon nog opstart; de app probeert het eerst een paar seconden opnieuw."],
+      pt: ["Marcas na mesma área de serviço partilham uma linha quando os nomes coincidem, mesmo com os carregadores a algumas centenas de metros.", "De volta do segundo plano: já não aparece “Não foi possível contactar o servidor” enquanto a ligação do telemóvel acorda; a app tenta de novo durante alguns segundos primeiro."] } },
   { v: "0.51", date: "2026-11-28", title: { en: "The map in the details card", nl: "Het kaartje op de detailkaart", pt: "O mapa no cartão de detalhes" },
     items: { en: ["Tap the map to zoom in, now in four steps, starting further out.", "A site with several brands: tap a brand in the box to move the pin to its chargers; Plan route here, the map apps and the coordinates then go there.", "Two sites of one brand on either side of a motorway you don’t drive on no longer share one row."],
       nl: ["Tik op het kaartje om in te zoomen, nu in vier stappen, verder uitgezoomd beginnend.", "Een locatie met meerdere merken: tik op een merk in het vak om de pin naar diens laders te verplaatsen; Route hierheen plannen, de kaart-apps en de coördinaten gaan dan daarheen.", "Twee locaties van één merk aan weerszijden van een snelweg waar je niet over rijdt, delen niet langer één rij."],

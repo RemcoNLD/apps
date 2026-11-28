@@ -26,7 +26,7 @@
 //   POST /nearby                {at:[lon,lat], km?:15, brands} -> chargers of those brands within km (max 25) of the
 //                               point, nearest first (Open Charge Map, the same cached boxes as /plan); the app asks
 //                               live status for the rows it shows. Used after arrival (app 0.48).
-//   POST /alternatives          {from, to, tune?} -> up to 3 route options (roads, cities, time, Ionity count)
+//   POST /alternatives          {from, to, via?, tune?} -> up to 3 route options (roads, cities, time, Ionity count, thin line), failed
 //   GET  /closures/schedule     hours between road-closure updates (read by the GitHub job .github/workflows/closures.yml)
 //   POST /extra-sites           {pts:[[lon,lat],…] (max 150), brands} -> fast chargers of those brands within 1.5 km of the
 //                               points from the country indexes (BE, FR, PT, DE incl. AT), for sites Open Charge Map misses
@@ -79,7 +79,7 @@
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.18.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.19.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -2637,13 +2637,85 @@ async function handleExtraSites(request, env) {
 }
 
 // The routing service only gives alternatives below 100 km, so we make our own: plan through
-// points left and right of the fastest route, keep the ones that use different main roads.
-// Points left and right of the fastest route are tried at several places along it. Their distance
-// to the route, and how long a road must be to count as a "main road" of an option, grow with the
-// trip: on a 100 km trip a 40 km side step is never within 25% (it found nothing for Utrecht-Bergen
-// op Zoom, while N3/A59/A17/A58 variants exist).
+// points left and right of the fastest route, keep the ones that run somewhere else for a real part
+// of the way. Points are tried at several places along it; their distance to the route grows with
+// the trip: on a 100 km trip a 40 km side step is never within 25% (it found nothing for
+// Utrecht-Bergen op Zoom, while N3/A59/A17/A58 variants exist), and on a 900 km trip (Houten-Sautens)
+// a 40 km step only made loops off the A3 and back, while A61 or München-Garmisch run 60-120 km away.
+// Long trips (longKm and up) get wider steps at more places (longFractions, longWideAt).
 const ALT_DEFAULTS = { fractions: [0.25, 0.5, 0.75], wideAt: [0.5], offsetShare: 0.12, offsetMinKm: 6, offsetMaxKm: 40,
-  maxSlower: 1.25, mainRoadShare: 0.1, mainRoadMinKm: 8, mainRoadMaxKm: 30, maxOptions: 3 };
+  longKm: 300, longWideAt: [0.3, 0.5, 0.7], longOffsetMaxKm: 60,
+  maxSlower: 1.25, mainRoadShare: 0.1, mainRoadMinKm: 8, mainRoadMaxKm: 30, maxOptions: 3,
+  // A route counts as another route when this share of it runs further than awayKm from every route already kept.
+  minAwayShare: 0.12, awayKm: 8 };
+
+// Flat distance in km, plenty for the few km these line checks look at (and ~10x cheaper than haversine).
+const fastKm = ([lon1, lat1], [lon2, lat2]) => {
+  const x = (lon2 - lon1) * 111.32 * Math.cos((lat1 + lat2) * Math.PI / 360), y = (lat2 - lat1) * 110.57;
+  return Math.sqrt(x * x + y * y);
+};
+// Every k-th point (and the last), so a 20,000-point route costs like a 1,500-point one.
+const strided = (coords, max = 1500) => {
+  const k = Math.ceil(coords.length / max);
+  if (k <= 1) return coords;
+  const out = coords.filter((_, i) => i % k === 0);
+  out.push(coords[coords.length - 1]);
+  return out;
+};
+
+// Points of a line about every stepKm, in cells, to ask cheaply "is p within d km of the line?".
+function lineIndex(coords, stepKm = 1) {
+  const cells = new Map(), CELL = 0.2; // ~22 km of latitude, so 3x3 cells cover any d up to ~15 km
+  const put = (c) => {
+    const k = `${Math.floor(c[1] / CELL)}:${Math.floor(c[0] / (CELL * 1.5))}`;
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k).push(c);
+  };
+  let last = null;
+  for (const c of strided(coords)) {
+    if (last && fastKm(last, c) < stepKm) continue;
+    if (last) { // fill long straight pieces of a simplified line
+      const n = Math.floor(fastKm(last, c) / stepKm);
+      for (let i = 1; i < n; i++) put([last[0] + (c[0] - last[0]) * i / n, last[1] + (c[1] - last[1]) * i / n]);
+    }
+    put(c); last = c;
+  }
+  if (coords.length) put(coords[coords.length - 1]);
+  return {
+    near(p, d) {
+      const r = Math.floor(p[1] / CELL), q = Math.floor(p[0] / (CELL * 1.5));
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        for (const c of cells.get(`${r + i}:${q + j}`) || []) if (fastKm(c, p) <= d) return true;
+      }
+      return false;
+    },
+  };
+}
+
+// Share of a line (sampled about every 3 km) further than d km from all of the indexed lines.
+function awayShare(coords, idxs, d, stepKm = 3) {
+  let n = 0, away = 0, last = null;
+  for (const c of strided(coords)) {
+    if (last && fastKm(last, c) < stepKm) continue;
+    last = c; n++;
+    if (!idxs.some((ix) => ix.near(c, d))) away++;
+  }
+  return n ? away / n : 0;
+}
+
+// A light copy of a route's line for the app's map: a point about every stepKm, 4 decimals.
+function thinLine(coords, distanceKm) {
+  const stepKm = Math.max(0.5, distanceKm / 250);
+  const out = [];
+  let last = null;
+  for (const c of strided(coords)) {
+    if (last && fastKm(last, c) < stepKm) continue;
+    out.push([+c[0].toFixed(4), +c[1].toFixed(4)]); last = c;
+  }
+  const end = coords[coords.length - 1];
+  if (end && out.length && out[out.length - 1] !== end) out.push([+end[0].toFixed(4), +end[1].toFixed(4)]);
+  return out;
+}
 
 // Big cities, so a card says "Frankfurt" rather than the village at the junction.
 const MAJOR_CITIES = [ // [tier (1 = largest), name, lat, lon]
@@ -3060,6 +3132,7 @@ async function describeOption(env, route, via, pois, maxCities = 4, mainRoadKm =
     durationMin: Math.round(route.durationMin),
     roads: parts.map((r) => ({ ref: r.ref, country: r.country, cities: r.cities || [] })),
     signature: mainRoads(route.steps, mainRoadKm),
+    line: thinLine(route.coords, route.distanceKm),
   };
 }
 
@@ -3075,32 +3148,36 @@ async function handleAlternatives(request, env) {
   const fastest = await getRouteCached(env, [from, to]);
   const viaRoute = ownVias.length ? await getRouteCached(env, [from, ...ownVias, to]).catch(() => null) : null;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const offKm = t.offsetKm ?? clamp(fastest.distanceKm * t.offsetShare, t.offsetMinKm, t.offsetMaxKm);
+  const long = fastest.distanceKm >= t.longKm;
+  const offKm = t.offsetKm ?? clamp(fastest.distanceKm * t.offsetShare, t.offsetMinKm, long ? t.longOffsetMaxKm : t.offsetMaxKm);
   t.mainRoadKm = t.mainRoadKm ?? clamp(fastest.distanceKm * t.mainRoadShare, t.mainRoadMinKm, t.mainRoadMaxKm);
-  const baseSig = mainRoads(fastest.steps, t.mainRoadKm);
 
-  // Try points left and right of the fastest route, close by at several places and further out halfway.
+  // Try points left and right of the fastest route, close by at several places and further out
+  // (twice as far) halfway, or on a long trip at three places.
   const tries = [];
   for (const f of t.fractions) for (const side of [1, -1]) tries.push(offsetPoint(fastest, f, side * offKm));
-  for (const f of t.wideAt || []) for (const side of [1, -1]) tries.push(offsetPoint(fastest, f, side * offKm * 2));
-  const rough = await Promise.all(tries.map((p) => roughRoute(env, [from, p, to]).then((r) => ({ r, p })).catch(() => null)));
+  for (const f of (long ? t.longWideAt : t.wideAt) || []) for (const side of [1, -1]) tries.push(offsetPoint(fastest, f, side * offKm * 2));
+  let failed = 0, failNote = null;
+  const rough = await Promise.all(tries.map((p) => roughRoute(env, [from, p, to]).then((r) => ({ r, p }))
+    .catch((e) => { failed++; failNote = failNote || e.message; return null; })));
 
-  // Keep corridors that use different main roads and aren't much slower; best first.
-  const seen = new Set([baseSig]);
+  // Keep corridors that run elsewhere for a real part of the way and aren't much slower; best first.
+  const kept = [lineIndex(fastest.coords)];
+  if (viaRoute) kept.push(lineIndex(viaRoute.coords));
   const picks = [];
   for (const x of rough.filter(Boolean).sort((a, b) => a.r.durationMin - b.r.durationMin)) {
     if (x.r.durationMin > fastest.durationMin * t.maxSlower) continue;
-    const sig = mainRoads(x.r.steps, t.mainRoadKm);
-    if (!sig || seen.has(sig)) continue;
+    if (awayShare(x.r.coords, kept, t.awayKm) < t.minAwayShare) continue;
     const via = snapToMainRoad(x.r, x.p);
     if (!via) continue;
-    seen.add(sig);
+    kept.push(lineIndex(x.r.coords));
     picks.push(via);
     if (picks.length >= t.maxOptions) break;
   }
 
   // Plan the kept ones properly through the snapped point.
-  const routes = await Promise.all(picks.map((v) => getRouteCached(env, [from, v, to]).then((r) => ({ r, v })).catch(() => null)));
+  const routes = await Promise.all(picks.map((v) => getRouteCached(env, [from, v, to]).then((r) => ({ r, v }))
+    .catch((e) => { failed++; failNote = failNote || e.message; return null; })));
 
   // Ionity sites per route, looked up in sections along each one (one big area gets cut short).
   const all = [...(viaRoute ? [{ r: viaRoute, v: null, own: true }] : []), { r: fastest, v: null }, ...routes.filter(Boolean)];
@@ -3110,19 +3187,22 @@ async function handleAlternatives(request, env) {
   }
   const pois = [...found.values()];
 
-  const options = [];
+  const options = [], shown = [];
   for (const { r, v, own } of all) {
     if (v && r.durationMin > fastest.durationMin * t.maxSlower) continue;
+    // Planned properly through the snapped point it may run on the same roads after all.
+    const away = shown.length ? awayShare(r.coords, shown, t.awayKm) : 1;
+    if (!own && away < t.minAwayShare) continue;
     const o = await describeOption(env, r, v, pois, 4, t.mainRoadKm);
-    if (own) { o.ownVia = true; options.push(o); continue; }
-    if (options.some((x) => x.signature === o.signature)) continue; // same roads as your via route
-    if (v && options.some((x) => x.signature === o.signature)) continue; // snapping made it the same road after all
-    // A side trip that leaves a road and comes back onto it later (A27 > N631 > A58 > A27) isn't a real alternative.
+    // A short side trip that leaves a road and comes back onto it (A27 > N631 > A58 > A27) isn't a
+    // real alternative; a long one (A3 > A61 > A3 over 200 km) is.
     const refs = o.roads.map((x) => x.ref);
-    if (v && refs.some((ref, i) => refs.indexOf(ref) !== i)) continue;
+    if (v && away < 0.25 && refs.some((ref, i) => refs.indexOf(ref) !== i)) continue;
+    if (own) o.ownVia = true;
     options.push(o);
+    shown.push(lineIndex(r.coords));
   }
-  return json(request, { options, tried: tries.length, generatedAt: new Date().toISOString() });
+  return json(request, { options, tried: tries.length, failed, ...(failed ? { failNote: String(failNote).slice(0, 200) } : {}), generatedAt: new Date().toISOString() });
 }
 
 async function handleDetours(request, env) {

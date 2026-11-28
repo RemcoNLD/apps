@@ -172,6 +172,8 @@ EXACT = {
 "Your current route is outlined. Tap another to switch.": ("Je huidige route is omlijnd. Tik op een andere om te wisselen.", "O seu percurso atual está contornado. Toque noutro para mudar."),
 "Only one sensible route here, so no choice this time.": ("Er is hier maar één zinnige route, dus deze keer geen keuze.", "Só há um percurso sensato aqui, por isso desta vez não há escolha."),
 "No other sensible route found from here.": ("Geen andere zinnige route gevonden vanaf hier.", "Nenhum outro percurso sensato encontrado a partir daqui."),
+"The route service is busy, so other routes couldn’t be compared. Planned the fastest.": ("De routedienst is druk, dus andere routes konden niet worden vergeleken. De snelste is gepland.", "O serviço de percursos está ocupado, por isso não foi possível comparar outros percursos. Foi planeado o mais rápido."),
+"The route service is busy, so other routes couldn’t be compared. Try again in a minute.": ("De routedienst is druk, dus andere routes konden niet worden vergeleken. Probeer het over een minuut opnieuw.", "O serviço de percursos está ocupado, por isso não foi possível comparar outros percursos. Tente de novo dentro de um minuto."),
 "Fastest": ("Snelste", "Mais rápido"),
 "Current": ("Huidige", "Atual"),
 "Chosen route": ("Gekozen route", "Percurso escolhido"),

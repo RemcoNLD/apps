@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.52.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.53.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -184,6 +184,19 @@
   .opt-roads .city { color: var(--muted); font-weight: 600; margin-right: 2px; }
   .opt-roads .sep { color: var(--muted); margin: 0 2px; }
   .opt-meta { margin-top: 8px; color: var(--muted); font-size: 1rem; }
+  /* 0.53: the route options on a small map, each in its own colour with its letter (A, B, C) */
+  .opt { position: relative; padding-left: 22px; }
+  .opt .rbar { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: 10px 0 0 10px; background: var(--rc); }
+  .opt .letter { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--rc); color: #fff; font-size: .9rem; font-weight: 800; align-self: center; flex-shrink: 0; }
+  .opt.hl { border-color: var(--rc); }
+  .optmap { position: relative; height: 230px; margin: 0 0 14px; border-radius: 12px; overflow: hidden; background: var(--asphalt-raised); -webkit-tap-highlight-color: transparent; }
+  .optmap .tiles img { position: absolute; max-width: none; user-select: none; -webkit-user-drag: none; }
+  .optmap .tiles { position: absolute; inset: 0; filter: brightness(.8) contrast(.95); }
+  .optmap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .optmap .cr { position: absolute; right: 0; bottom: 0; padding: 1px 5px; font-size: .62rem; color: #333; background: rgba(255,255,255,.75); border-top-left-radius: 6px; }
+  .optmap .cr a { color: inherit; text-decoration: none; }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .optmap .tiles { filter: none; } }
+  :root[data-theme="light"] .optmap .tiles { filter: none; }
   .dest { cursor: pointer; }
   .version { margin-top: 36px; }
   .link { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; font-size: inherit; }
@@ -1768,6 +1781,8 @@ const I18N_TEXT = {
 "Your current route is outlined. Tap another to switch.": "Je huidige route is omlijnd. Tik op een andere om te wisselen.",
 "Only one sensible route here, so no choice this time.": "Er is hier maar één zinnige route, dus deze keer geen keuze.",
 "No other sensible route found from here.": "Geen andere zinnige route gevonden vanaf hier.",
+"The route service is busy, so other routes couldn’t be compared. Planned the fastest.": "De routedienst is druk, dus andere routes konden niet worden vergeleken. De snelste is gepland.",
+"The route service is busy, so other routes couldn’t be compared. Try again in a minute.": "De routedienst is druk, dus andere routes konden niet worden vergeleken. Probeer het over een minuut opnieuw.",
 "Fastest": "Snelste",
 "Current": "Huidige",
 "Chosen route": "Gekozen route",
@@ -2073,6 +2088,8 @@ const I18N_TEXT = {
 "Your current route is outlined. Tap another to switch.": "O seu percurso atual está contornado. Toque noutro para mudar.",
 "Only one sensible route here, so no choice this time.": "Só há um percurso sensato aqui, por isso desta vez não há escolha.",
 "No other sensible route found from here.": "Nenhum outro percurso sensato encontrado a partir daqui.",
+"The route service is busy, so other routes couldn’t be compared. Planned the fastest.": "O serviço de percursos está ocupado, por isso não foi possível comparar outros percursos. Foi planeado o mais rápido.",
+"The route service is busy, so other routes couldn’t be compared. Try again in a minute.": "O serviço de percursos está ocupado, por isso não foi possível comparar outros percursos. Tente de novo dentro de um minuto.",
 "Fastest": "Mais rápido",
 "Current": "Atual",
 "Chosen route": "Percurso escolhido",
@@ -4201,6 +4218,10 @@ function currentSignature() {
   return order.filter((r) => km.get(r) >= min).join(">");
 }
 
+// 0.53: each option has a colour and a letter, the same on the map and on its card. Not green or
+// orange (free / full and "+N min" in the app), and told apart by the letter too.
+const ROUTE_COLORS = ["#3b78e7", "#d63a9b", "#8b5cf6", "#0fa3b1"];
+const routeLetter = (i) => "ABCD"[i] || String(i + 1);
 function optionCard(o, i, fastestMin, isCurrent) {
   const diff = o.durationMin - fastestMin;
   const tag = isCurrent ? `<span class="tag cur">Current</span>`
@@ -4208,8 +4229,9 @@ function optionCard(o, i, fastestMin, isCurrent) {
   const roads = o.roads.map((r) =>
     `<span class="pair">${roadBadge(r.ref, r.country)}${(r.cities || (r.city ? [r.city] : [])).length
       ? ` <span class="city">${(r.cities || [r.city]).map(esc).join(" · ")}</span>` : ""}</span>`).join('<span class="sep">›</span>');
-  return `<button type="button" class="opt${isCurrent ? " current" : ""}" data-i="${i}">
-    <div class="opt-top">${fmtMin(o.durationMin)} <span class="km">${o.distanceKm} km</span>${tag}</div>
+  return `<button type="button" class="opt${isCurrent ? " current" : ""}" data-i="${i}" style="--rc:${ROUTE_COLORS[i % ROUTE_COLORS.length]}">
+    <span class="rbar" aria-hidden="true"></span>
+    <div class="opt-top"><span class="letter" aria-hidden="true">${routeLetter(i)}</span>${fmtMin(o.durationMin)} <span class="km">${o.distanceKm} km</span>${tag}</div>
     <div class="opt-roads">${roads || '<span class="city">No numbered roads</span>'}</div>
     <div class="opt-meta">${o.ionity} Ionity site${o.ionity === 1 ? "" : "s"} along the way</div>${o.ownVia && (state.vias || []).some((v) => !v.auto)
       ? `<div class="opt-meta">Via ${esc(state.vias.filter((v) => !v.auto).map((v) => shortPlace(v.label)).join(" and "))} (your via point)</div>` : !o.ownVia && (state.vias || []).some((v) => !v.auto)
@@ -4222,10 +4244,16 @@ function chooseRoute(options, { title, hint, current } = {}) {
   return new Promise((resolve) => {
     const fastestMin = Math.min(...options.map((o) => o.durationMin));
     $("optionsTitle").textContent = title || "Choose a route";
+    const withMap = options.filter((o) => o.line?.length > 1).length >= 2;
     $("optionsBody").innerHTML = (hint ? `<p class="hint">${hint}</p>` : "") +
+      (withMap ? `<div class="optmap" id="optMap" role="img" aria-label="Map of the routes"></div>` : "") +
       options.map((o, i) => optionCard(o, i, fastestMin, current && o.signature === current)).join("");
     $("options").hidden = false;
     $("optionsBody").classList.remove("busy");
+    if (withMap) {
+      const cur = options.findIndex((o) => current && o.signature === current);
+      renderRouteMap(options, cur >= 0 ? cur : 0);
+    }
     const done = (v) => { $("optionsBody").onclick = null; $("optionsClose").onclick = null; if (!v) closeOptions(); resolve(v); };
     $("optionsBody").onclick = (e) => {
       const b = e.target.closest(".opt");
@@ -4241,6 +4269,115 @@ function chooseRoute(options, { title, hint, current } = {}) {
     $("optionsClose").onclick = () => done(null);
   });
 }
+
+// 0.53: the options on a small map (Remco, 28 Nov 18:29, option 1: drawn by the app itself like the
+// charger card's map: OpenStreetMap tiles loaded by the phone, the lines as SVG on top; no library, no
+// key). The map fits all lines; each route in its colour with its letter where it runs furthest from
+// the others; the highlighted one is drawn on top, thicker. A tap on the map highlights the route
+// nearest to the tap and its card; a tap on a card picks it, as before.
+const OPT_MAP_PAD = 18;
+function mercPx(lon, lat, z) {
+  const n = 256 * 2 ** z, r = lat * Math.PI / 180;
+  return [(lon + 180) / 360 * n, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n];
+}
+let optMapState = null;
+function renderRouteMap(options, hl) {
+  const box = $("optMap");
+  if (!box) return;
+  const W = box.clientWidth || 340, H = box.clientHeight || 230;
+  const lines = options.map((o) => o.line || []);
+  const all = lines.flat();
+  if (!all.length) { box.remove(); return; }
+  const lons = all.map((c) => c[0]), lats = all.map((c) => c[1]);
+  const lo = [Math.min(...lons), Math.min(...lats)], hi = [Math.max(...lons), Math.max(...lats)];
+  // The zoom (with fractions) at which every line just fits, with a margin (letters sit on the lines);
+  // tiles from the next whole zoom level up, shown a little smaller, so they stay sharp.
+  const span0 = mercPx(lo[0], hi[1], 0), span1 = mercPx(hi[0], lo[1], 0);
+  const fit = Math.min((W - 2 * OPT_MAP_PAD) / Math.max(1e-9, span1[0] - span0[0]), (H - 2 * OPT_MAP_PAD) / Math.max(1e-9, span1[1] - span0[1]));
+  const z = Math.max(3, Math.min(13, Math.log2(fit)));
+  const tz = Math.ceil(z - 1e-6), ts = 256 * 2 ** (z - tz), n = 2 ** tz;
+  const a = mercPx(lo[0], hi[1], z), b = mercPx(hi[0], lo[1], z);
+  const left = (a[0] + b[0]) / 2 - W / 2, top = (a[1] + b[1]) / 2 - H / 2;
+  const imgs = [];
+  for (let ty = Math.floor(top / ts); ty <= Math.floor((top + H) / ts); ty++) {
+    if (ty < 0 || ty >= n) continue;
+    for (let tx = Math.floor(left / ts); tx <= Math.floor((left + W) / ts); tx++) {
+      const x = ((tx % n) + n) % n;
+      const l = Math.floor(tx * ts - left), t = Math.floor(ty * ts - top), sz = Math.ceil(ts) + 1; // +1: no hairline gaps
+      imgs.push(`<img alt="" loading="eager" decoding="async" referrerpolicy="strict-origin-when-cross-origin" src="${CARD_MAPS.map.url(tz, x, ty)}" style="left:${l}px;top:${t}px;width:${sz}px;height:${sz}px" onerror="this.style.visibility='hidden'">`);
+    }
+  }
+  const px = lines.map((l) => l.map(([lon, lat]) => { const p = mercPx(lon, lat, z); return [p[0] - left, p[1] - top]; }));
+  optMapState = { options, px };
+  box.innerHTML = `<div class="tiles">${imgs.join("")}</div><svg aria-hidden="true"></svg><div class="cr">${CARD_MAPS.map.credit}</div>`;
+  drawRouteLines(hl);
+}
+// Where a line runs furthest from the other lines (in screen pixels), for its letter.
+function letterSpot(px, i) {
+  const own = px[i];
+  if (!own.length) return null;
+  const others = px.filter((_, k) => k !== i).flat();
+  let best = own[Math.floor(own.length / 2)], bestD = -1;
+  const step = Math.max(1, Math.floor(own.length / 80));
+  for (let j = Math.floor(own.length * 0.1); j < own.length * 0.9; j += step) {
+    const p = own[j];
+    let d = Infinity;
+    for (const q of others) { const dd = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (dd < d) d = dd; }
+    if (d > bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
+function drawRouteLines(hl) {
+  const box = $("optMap"), svg = box?.querySelector("svg");
+  if (!svg || !optMapState) return;
+  const { px } = optMapState;
+  const col = (i) => ROUTE_COLORS[i % ROUTE_COLORS.length];
+  const pts = (l) => l.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+  const order = px.map((_, i) => i).filter((i) => i !== hl).concat(px[hl] ? [hl] : []);
+  let out = "";
+  for (const i of order) {
+    const on = i === hl;
+    out += `<polyline points="${pts(px[i])}" fill="none" stroke="#fff" stroke-opacity="${on ? 0.95 : 0.6}" stroke-width="${on ? 8 : 5.5}" stroke-linejoin="round" stroke-linecap="round"/>` +
+      `<polyline points="${pts(px[i])}" fill="none" stroke="${col(i)}" stroke-opacity="${on ? 1 : 0.75}" stroke-width="${on ? 5 : 3}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  // Start and destination
+  const first = px.find((l) => l.length);
+  if (first) {
+    const s = first[0], e = first[first.length - 1];
+    out += `<circle cx="${s[0].toFixed(1)}" cy="${s[1].toFixed(1)}" r="5" fill="#fff" stroke="#1d2429" stroke-width="2.5"/>` +
+      `<rect x="${(e[0] - 6).toFixed(1)}" y="${(e[1] - 6).toFixed(1)}" width="12" height="12" rx="2" fill="#1d2429" stroke="#fff" stroke-width="2.5"/>`;
+  }
+  for (const i of order) {
+    const p = letterSpot(px, i);
+    if (!p) continue;
+    out += `<g class="lt" data-i="${i}"><circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${i === hl ? 12 : 10.5}" fill="${col(i)}" stroke="#fff" stroke-width="2"/>` +
+      `<text x="${p[0].toFixed(1)}" y="${(p[1] + 4.5).toFixed(1)}" text-anchor="middle" font-size="${i === hl ? 13 : 12}" font-weight="800" fill="#fff" font-family="inherit">${routeLetter(i)}</text></g>`;
+  }
+  svg.innerHTML = out;
+  optMapState.hl = hl;
+  document.querySelectorAll("#optionsBody .opt").forEach((b) => b.classList.toggle("hl", +b.dataset.i === hl && px.length > 1));
+}
+// The route whose line passes nearest to a point on the map (a letter wins).
+function routeNear(x, y) {
+  if (!optMapState) return -1;
+  let best = -1, bestD = Infinity;
+  optMapState.px.forEach((l, i) => {
+    for (const p of l) { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bestD) { bestD = d; best = i; } }
+  });
+  return bestD <= 40 * 40 ? best : -1;
+}
+$("optionsBody").addEventListener("click", (e) => {
+  const box = e.target.closest("#optMap");
+  if (!box || !optMapState || $("optionsBody").classList.contains("busy")) return;
+  e.stopPropagation();
+  const lt = e.target.closest(".lt");
+  const r = box.getBoundingClientRect();
+  const i = lt ? +lt.dataset.i : routeNear(e.clientX - r.left, e.clientY - r.top);
+  if (i < 0) return;
+  drawRouteLines(i);
+  const card = document.querySelector(`#optionsBody .opt[data-i="${i}"]`);
+  if (card?.scrollIntoView) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}, true);
 
 function closeOptions() {
   $("options").hidden = true;
@@ -4267,12 +4404,14 @@ $("destRow").addEventListener("click", async () => {
   try {
     const from = await hereNow();
     const vias = (state.vias || []).map((v) => [v.lon, v.lat]);
-    const { options } = await api("/alternatives", { from, to: [state.to.lon, state.to.lat], ...(vias.length ? { via: vias } : {}) });
+    const { options, failed } = await api("/alternatives", { from, to: [state.to.lon, state.to.lat], ...(vias.length ? { via: vias } : {}) });
     if ($("options").hidden) return; // closed while loading
     const cur = currentSignature();
     const pick = await chooseRoute(options, {
       title: "Routes from here",
-      hint: options.length > 1 ? "Your current route is outlined. Tap another to switch." : "No other sensible route found from here.",
+      hint: options.length > 1 ? "Your current route is outlined. Tap another to switch."
+        : failed ? "The route service is busy, so other routes couldn’t be compared. Try again in a minute."
+        : "No other sensible route found from here.",
       current: cur,
     });
     if (!pick || pick.signature === cur) return closeOptions();
@@ -4305,12 +4444,14 @@ $("planBtn").addEventListener("click", async () => {
     rememberPlaces([state.to, state.from, ...state.vias]); // offered again in every address field
     if (!state.vias.length) {
       btn.textContent = "Finding routes…";
-      let options = [], altError = null;
-      try { options = (await api("/alternatives", { from, to: [state.to.lon, state.to.lat] })).options || []; }
+      let options = [], altError = null, altFailed = 0;
+      try { const a = await api("/alternatives", { from, to: [state.to.lon, state.to.lat] }); options = a.options || []; altFailed = a.failed || 0; }
       catch (e) { altError = e.message; /* no options: just plan the fastest */ }
-      // Say why there was nothing to choose from, after the route is shown.
+      // Say why there was nothing to choose from, after the route is shown. 0.53: when the route
+      // service refused the side routes, say so instead of "only one sensible route".
       state.altNote = options.length > 1 ? null
         : altError ? `Couldn’t compare routes (${altError}). Planned the fastest.`
+        : altFailed ? "The route service is busy, so other routes couldn’t be compared. Planned the fastest."
         : "Only one sensible route here, so no choice this time.";
       if (options.length > 1) {
         const pick = await chooseRoute(options, { hint: "Tap the route you want to drive." });
@@ -7647,6 +7788,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.53", date: "2026-11-28", title: { en: "Route choices on a map", nl: "Routekeuzes op een kaartje", pt: "Escolhas de percurso num mapa" },
+    items: { en: ["Choosing a route: the options are shown on a small map, each in its own colour with a letter (A, B, C) that matches its card. Tap a line on the map to see which card it is.", "Long trips get real alternatives: other corridors further away are found now (on a trip to Austria, via Koblenz or via Munich), where before it often said there was only one sensible route.", "When the route service is too busy to compare routes, the app says so instead of “only one sensible route”."],
+      nl: ["Route kiezen: de opties staan op een kaartje, elk in een eigen kleur met een letter (A, B, C) die bij zijn kaart hoort. Tik op een lijn op het kaartje om te zien welke kaart het is.", "Lange ritten krijgen echte alternatieven: andere corridors verder weg worden nu gevonden (op een rit naar Oostenrijk via Koblenz of via München), waar eerder vaak stond dat er maar één zinnige route was.", "Als de routedienst te druk is om routes te vergelijken, zegt de app dat in plaats van “maar één zinnige route”."],
+      pt: ["Escolher um percurso: as opções aparecem num pequeno mapa, cada uma com a sua cor e uma letra (A, B, C) igual à do seu cartão. Toque numa linha do mapa para ver qual é o cartão.", "Viagens longas têm alternativas reais: agora encontram-se outros corredores mais afastados (numa viagem à Áustria, por Koblenz ou por Munique), onde antes muitas vezes dizia que só havia um percurso sensato.", "Quando o serviço de percursos está demasiado ocupado para comparar percursos, a app diz isso em vez de “só um percurso sensato”."] } },
   { v: "0.52", date: "2026-11-28", title: { en: "One row per service area", nl: "Eén rij per verzorgingsplaats", pt: "Uma linha por área de serviço" },
     items: { en: ["Brands at the same service area share one row when their names match, also when their chargers are a few hundred metres apart.", "Back from the background: no more “Couldn’t reach the server” while the phone’s connection wakes up; the app tries again for a few seconds first."],
       nl: ["Merken op dezelfde verzorgingsplaats delen één rij als hun namen overeenkomen, ook als hun laders een paar honderd meter uit elkaar staan.", "Terug uit de achtergrond: geen “Kon de server niet bereiken” meer terwijl de verbinding van je telefoon nog opstart; de app probeert het eerst een paar seconden opnieuw."],

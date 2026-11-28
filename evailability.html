@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.51.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.51.1"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -7019,12 +7019,22 @@ function orderSites(sites) {
   const key = (site) => site.alongKm + ((sideOf(site.primary) || site.primary._exitSide) === "left" ? OTHER_SIDE_LATER_KM : 0);
   return sites.slice().sort((a, b) => key(a) - key(b));
 }
+// Two chargers of one brand that the live source places at two different sites are two sites, however
+// close: the two sides of a motorway the route doesn't follow (Fastned Eigenblok and Molenkamp on the
+// A15, 165 m apart, seen from the A2: both "left" of the route, so they shared one row; Remco, 28 Nov).
+const twoSites = (a, b) => brandKey(a) === brandKey(b) && a.status?.liveId && b.status?.liveId && a.status.liveId !== b.status.liveId;
 function sitesOf(stations) {
   const sites = [];
   for (const s of stations) {
     const side = sideOf(s) || s._exitSide || null;
-    const site = sites.slice(-3).find((x) =>
-      distKm(x.members[0], s) <= SITE_KM && (sideOf(x.members[0]) || x.members[0]._exitSide || null) === side);
+    // The nearest of the last few rows on the same side, without a charger of this brand at another site.
+    let site = null, best = Infinity;
+    for (const x of sites.slice(-3)) {
+      const d = distKm(x.members[0], s);
+      if (d > SITE_KM || d >= best || (sideOf(x.members[0]) || x.members[0]._exitSide || null) !== side) continue;
+      if (x.members.some((m) => twoSites(m, s))) continue;
+      site = x; best = d;
+    }
     if (site) site.members.push(s); else sites.push({ members: [s] });
   }
   for (const site of sites) {
@@ -7592,9 +7602,9 @@ $("introNext").addEventListener("click", () => {
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
   { v: "0.51", date: "2026-11-28", title: { en: "The map in the details card", nl: "Het kaartje op de detailkaart", pt: "O mapa no cartão de detalhes" },
-    items: { en: ["Tap the map to zoom in, now in four steps, starting further out.", "A site with several brands: tap a brand in the box to move the pin to its chargers; Plan route here, the map apps and the coordinates then go there."],
-      nl: ["Tik op het kaartje om in te zoomen, nu in vier stappen, verder uitgezoomd beginnend.", "Een locatie met meerdere merken: tik op een merk in het vak om de pin naar diens laders te verplaatsen; Route hierheen plannen, de kaart-apps en de coördinaten gaan dan daarheen."],
-      pt: ["Toque no mapa para aproximar, agora em quatro passos, a começar mais afastado.", "Um local com várias marcas: toque numa marca na caixa para mover o alfinete para os carregadores dessa marca; Planear percurso até aqui, as apps de mapas e as coordenadas vão então para lá."] } },
+    items: { en: ["Tap the map to zoom in, now in four steps, starting further out.", "A site with several brands: tap a brand in the box to move the pin to its chargers; Plan route here, the map apps and the coordinates then go there.", "Two sites of one brand on either side of a motorway you don’t drive on no longer share one row."],
+      nl: ["Tik op het kaartje om in te zoomen, nu in vier stappen, verder uitgezoomd beginnend.", "Een locatie met meerdere merken: tik op een merk in het vak om de pin naar diens laders te verplaatsen; Route hierheen plannen, de kaart-apps en de coördinaten gaan dan daarheen.", "Twee locaties van één merk aan weerszijden van een snelweg waar je niet over rijdt, delen niet langer één rij."],
+      pt: ["Toque no mapa para aproximar, agora em quatro passos, a começar mais afastado.", "Um local com várias marcas: toque numa marca na caixa para mover o alfinete para os carregadores dessa marca; Planear percurso até aqui, as apps de mapas e as coordenadas vão então para lá.", "Dois locais da mesma marca de cada lado de uma autoestrada por onde não passa já não partilham uma linha."] } },
   { v: "0.50", date: "2026-11-28", title: { en: "What’s usual", nl: "Wat normaal is", pt: "O habitual" },
     items: { en: ["Free chargers through the day: the dashed line now shows what’s usual on this weekday, an average that builds up over the coming weeks (Monday to Thursday help each other at first), with red under the axis where a site is usually full. Until then it still shows last week or yesterday."],
       nl: ["Vrije laders door de dag: de stippellijn toont nu wat normaal is op deze weekdag, een gemiddelde dat de komende weken opbouwt (maandag tot en met donderdag helpen elkaar in het begin), met rood onder de as waar een locatie meestal vol is. Tot die tijd blijft hij vorige week of gisteren tonen."],

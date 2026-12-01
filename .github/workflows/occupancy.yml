@@ -8,7 +8,7 @@
 # steps back while this one keeps writing "hb:github". The Worker's timer also starts this workflow when it can't
 # run the jobs itself, because GitHub's own schedule often starts late.
 #
-# Repo secrets (Settings → Secrets and variables → Actions): CF_ACCOUNT_ID, CF_D1_ID (D1 → evailability-occ → the
+# Repo secrets (Settings → Secrets and variables → Actions): CLOUDFLARE_ACCOUNT_ID (shared with the deploy), CF_D1_ID (D1 → evailability-occ → the
 # database id), CF_D1_TOKEN (an API token with only Account → D1 → Edit).
 name: Occupancy (fallback)
 on:
@@ -36,7 +36,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Run if the Worker is silent
         env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CF_D1_ID: ${{ secrets.CF_D1_ID }}
           CF_D1_TOKEN: ${{ secrets.CF_D1_TOKEN }}
         run: python3 tools/occ-fallback.py --runner github

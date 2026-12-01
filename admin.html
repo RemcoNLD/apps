@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.10.1"><!-- shown on the apps page; raise with each change -->
+<meta name="app-version" content="0.15.0"><!-- shown on the apps page; raise with each change -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Usage · EVailability</title>
@@ -57,7 +57,20 @@
   .gnote { margin: -2px 0 6px; }
   h2 .gtitle { font-weight: inherit; }
   .card.gnote { margin: 0 0 8px; }
+  /* Tabs (0.11.0): one section in view at a time, the bar stays at the top while scrolling. */
+  .tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; margin: 10px -16px 6px; padding: calc(env(safe-area-inset-top, 0px) + 6px) 16px 8px;
+    background: var(--bg); border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; min-width: 0; padding: 9px 4px; font-size: .92rem; font-weight: 700; color: var(--muted); background: var(--card);
+    border-radius: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+  .tabs button[aria-selected="true"] { color: #fff; background: var(--blue); }
+  .tabs .tb { display: inline-block; min-width: 1.3em; margin-left: 5px; padding: 0 5px; border-radius: 9px; font-size: .78rem; line-height: 1.3em;
+    background: var(--bad); color: #fff; vertical-align: 1px; }
+  .tab > :first-child > h2:first-child, .tab > h2:first-child, .tab > :first-child > :first-child > h2:first-child { margin-top: 10px; }
   .cl-row { display: flex; gap: 22px; font-size: 1.25rem; margin-bottom: 4px; }
+  .fj + .fj { border-top: 1px solid rgba(127,127,127,.18); margin-top: 8px; padding-top: 8px; }
+  .fj-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .fj-h b { font-size: 1rem; }
+  .fj .cl-row { font-size: 1.1rem; margin: 2px 0; }
   .group h3 { margin: 0 0 4px; font-size: .95rem; letter-spacing: .02em; text-transform: uppercase; color: var(--muted, #93a0a8); }
   .group .line { padding: 5px 0; }
   .group .line + .line { border-top: 1px solid rgba(127,127,127,.18); }
@@ -142,6 +155,22 @@
   #setMsg { min-height: 1.2em; }
   /* Debug route viewer */
   #routeView details { background: var(--card); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+  /* 0.14.0: the Worker's errors */
+  #errList details { padding: 6px 0; border-top: 1px solid rgba(127,127,127,.18); }
+  #errList details:first-of-type { border-top: 0; }
+  #errList summary { cursor: pointer; font-size: .9rem; overflow-wrap: anywhere; }
+  #errList summary b { color: var(--danger); }
+  #errList .em { color: var(--muted); font-size: .82rem; }
+  #errList pre { margin: 6px 0 0; max-height: 40vh; overflow: auto; font: .74rem/1.35 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* 0.14.0: the latest stored routes */
+  #routeList .rl { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 8px 0; border-top: 1px solid rgba(127,127,127,.18); }
+  #routeList .rl:first-of-type { border-top: 0; }
+  #routeList .rl-t { font-size: .92rem; font-weight: 600; overflow-wrap: anywhere; }
+  #routeList .rl-t code { font: 700 .88rem ui-monospace, Menlo, monospace; }
+  #routeList .rl-s { grid-column: 1; font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+  #routeList .rl-b { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 12px; }
+  #routeList .rl.open .rl-t code { color: var(--warn); }
+  #routeList .rl-head, #errList .rl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; }
   #routeView summary { font-weight: 700; cursor: pointer; padding: 4px 0; }
   #routeView .table-wrap { margin-top: 8px; max-height: 70vh; overflow: auto; }
   #routeView td, #routeView th { padding: 6px 10px; font-size: .88rem; text-align: left; }
@@ -181,6 +210,11 @@
   .ol-runs { margin-top: 6px; font-size: .85rem; line-height: 1.4; }
   .ol-runs div { padding: 2px 0; } .ol-runs .t { display: inline-block; width: 3.2em; font-variant-numeric: tabular-nums; color: var(--muted); }
   .ol-runs .bad { color: var(--bad); } .ol-runs .warn { color: var(--warn); }
+  /* Runners and fold (0.12.0) */
+  .rn { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-items: baseline; }
+  .rn i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--line); }
+  .rn i.g { background: var(--ok); } .rn i.o { background: var(--warn); } .rn i.r { background: var(--bad); }
+  .rn .rnow { font-weight: 600; }
   /* Alerts (0.6.0): bells on rows that have a rule, the rule and incident dialogs, the incidents card */
   [data-alert] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   [data-alert]:active { opacity: .7; }
@@ -224,7 +258,7 @@
 <body>
 <a class="apps-back" href="./">‹ Apps</a>
 <h1><button type="button" class="gtitle" data-note="introNote" aria-expanded="false">Usage<span class="info" aria-hidden="true">i</span></button></h1>
-<div class="card small muted gnote" id="introNote" hidden>How much of the free tiers EVailability uses, per data source, and the app’s server settings.</div>
+<div class="card small muted gnote" id="introNote" hidden>How much of the free tiers EVailability uses, per data source, and the app’s server settings. Status: open alerts and how the services answer. Usage: calls today and this week. Jobs: the 5-minute timer, the occupancy job, road closures and the country indexes. Settings: switches, notifications, debug routes.</div>
 
 <form id="login">
   <div class="login">
@@ -239,11 +273,25 @@
   <button type="button" class="link" id="logout">Log out</button>
 </div>
 <p id="msg" class="error" hidden></p>
-<div id="alerts"></div>
-<div id="settings"></div>
+<nav class="tabs" id="tabs" role="tablist" hidden>
+  <button type="button" role="tab" data-tab="status">Status<span class="tb" id="tbStatus" hidden></span></button>
+  <button type="button" role="tab" data-tab="usage">Usage</button>
+  <button type="button" role="tab" data-tab="jobs">Jobs<span class="tb" id="tbJobs" hidden></span></button>
+  <button type="button" role="tab" data-tab="settings">Settings</button>
+</nav>
+<section class="tab" data-tab="status"><div id="alerts"></div><div id="qosOut"></div>
+<div id="errSec" hidden>
+  <h2><button type="button" class="gtitle" data-note="errNote" aria-expanded="false">Worker errors<span class="info" aria-hidden="true">i</span></button></h2>
+  <div class="card small muted gnote" id="errNote" hidden>The Worker’s own errors (Worker 0.24): every answer of 500 or more and every 5-minute or hourly job that threw, kept 14 days in D1 (table err_log). The app shows the ray with a server error (“(ray 8f3a…)”): it matches a row here and the line in Cloudflare → Workers → evailability → Observability. Tap a row for the details. Lookups that failed but were answered (a source down) are in Service health, not here.</div>
+  <div class="card group" id="errList"><div class="small muted">Loading…</div></div>
+</div></section>
+<section class="tab" data-tab="usage"><div id="out"></div></section>
+<section class="tab" data-tab="jobs"><div id="timerSec"></div><div id="occOut"></div><div id="closSec"></div></section>
+<section class="tab" data-tab="settings"><div id="settings"></div>
 <div id="debugRoute" hidden>
   <h2><button type="button" class="gtitle" data-note="routeNote" aria-expanded="false">Debug routes<span class="info" aria-hidden="true">i</span></button></h2>
-  <div class="card small muted gnote" id="routeNote" hidden>Routes planned in debug mode (Help &gt; Debug mode; only for keys with Debug on) are kept 30 days. The id is after # on the app’s debug line.</div>
+  <div class="card small muted gnote" id="routeNote" hidden>Routes planned in debug mode (Help &gt; Debug mode; only for keys with Debug on) are kept 30 days. The list shows the latest 50, newest first (names from app 0.54 / Worker 0.24 on; older ones only their id and when they were stored). View opens one below, Download saves its JSON. The id is also after # on the app’s debug line (tap it there to copy it).</div>
+  <div class="card group" id="routeList"><div class="small muted">Open this tab to load the list.</div></div>
   <div class="card group">
     <div class="row"><input id="routeId" type="text" placeholder="Route id, e.g. k3x9q2" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Route id" style="flex:1"></div>
     <div class="session">
@@ -253,12 +301,11 @@
     <div class="small muted" id="routeMsg"></div>
   </div>
 </div>
-<div id="routeView"></div>
-<div id="out"></div>
+<div id="routeView"></div></section>
 <dialog id="dlg"><div class="dlg-in" id="dlgIn"></div></dialog>
 
 <script>
-const WORKER = "https://ionity.remco-dv.workers.dev"; // old Worker name until its secrets are moved
+const WORKER = /\.workers\.dev$/.test(location.hostname) ? location.origin : "https://evailability.remco-dv.workers.dev"; // 28 Nov 2026: the Worker serves this page itself (Worker 0.20.0, renamed from "ionity")
 const KEY = "evailability-admin-token";
 try { const old = localStorage.getItem("ionity-admin-token"); if (old && !localStorage.getItem(KEY)) localStorage.setItem(KEY, old); localStorage.removeItem("ionity-admin-token"); } catch (_) {}
 
@@ -304,7 +351,7 @@ const COUNTER_GROUPS = [
     note: "Live snapshot from the GitHub job Portugal live, read at most once a minute per Worker copy. Index loads: sites, also used for extra chargers." },
   { title: "Names and search", items: [["Overpass", "Overpass: names"], ["Overpass errors", "Overpass: refused"], ["Nominatim", "Nominatim"]],
     note: "Overpass: service-area names. Nominatim: backup address search. Public OpenStreetMap services without a key; their mirrors sometimes refuse Cloudflare addresses." },
-  { title: "Background and admin", items: [["GitHub API", "GitHub API"], ["GitHub raw", "GitHub raw files"], ["Occupancy", "Occupancy reads"], ["Push", "Pushes sent"]],
+  { title: "Background and admin", items: [["GitHub API", "GitHub API"], ["GitHub raw", "GitHub raw files"], ["Occupancy", "Occupancy reads"], ["Push", "Pushes sent"], ["KV lists", "KV lists (debug routes)"], ["Status errors", "Status: unexpected errors"]],
     note: "GitHub API: the 5-minute timer starting the jobs. Raw files: snapshots, closures and occupancy. Occupancy reads: tiles from the branch occ for the day chart." },
 ];
 const COUNTER_LABEL = Object.fromEntries(COUNTER_GROUPS.flatMap((g) => g.items));
@@ -326,6 +373,29 @@ document.addEventListener("click", (e) => {
   n.hidden = !n.hidden; nb.setAttribute("aria-expanded", String(!n.hidden));
 });
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// 0.15.0 (30 Nov 2026): every time on this page is Dutch time (Europe/Amsterdam), like the job's log days, the
+// Worker's timer and push texts and the app's debug line; before, a few spots used the device's zone and the job's
+// texts held bare UTC times ("paused until 14:15" for 15:15).
+const TZ_NL = "Europe/Amsterdam";
+const nlDay = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: TZ_NL });
+const nlClock = (ms, sec) => new Date(ms).toLocaleTimeString("en-GB", { timeZone: TZ_NL, hour: "2-digit", minute: "2-digit", ...(sec ? { second: "2-digit" } : {}), hourCycle: "h23" });
+// A job text (why, until, bad) in Dutch time. Since Worker 0.27.0 the job writes full UTC times
+// ("2026-11-30T15:11:50Z"); older lines hold bare UTC clock times ("15:11", "15:02:02"), placed on the day nearest
+// to the run's own time t.
+function olTimes(text, t, withSec = false) { // withSec: keep seconds (the "bad" stamps)
+  if (text == null) return text;
+  const s = String(text);
+  const ISO = /\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(?:\.\d+)?Z/g;
+  if (ISO.test(s)) return s.replace(ISO, (m, sec) => nlClock(Date.parse(m), withSec && !!sec));
+  const run = Date.parse(t || "");
+  if (!Number.isFinite(run)) return s;
+  return s.replace(/(^|[^\d:])(\d\d):(\d\d)(:\d\d)?(?![\d:])/g, (m, pre, h, mi, sec) => {
+    const base = new Date(run); base.setUTCHours(+h, +mi, sec ? +sec.slice(1) : 0, 0);
+    let ms = base.getTime();
+    if (ms - run > 12 * 3600e3) ms -= 86400e3; else if (run - ms > 12 * 3600e3) ms += 86400e3;
+    return pre + nlClock(ms, !!sec);
+  });
+}
 const fmt = (n) => Number(n).toLocaleString("en-GB");
 
 function bar(used, limit) {
@@ -338,7 +408,7 @@ function resetText(reset) {
   const ms = reset > 1e12 ? reset : reset * 1000; // seconds or milliseconds
   const d = new Date(ms);
   if (isNaN(d)) return "";
-  return `resets ${d.toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}`;
+  return `resets ${d.toLocaleString("en-GB", { timeZone: TZ_NL, weekday: "short", hour: "2-digit", minute: "2-digit" })}`;
 }
 function ago(iso) {
   const m = Math.round((Date.now() - new Date(iso)) / 60000);
@@ -353,7 +423,7 @@ const QOS_NAMES = {
   "api:/plan": "Plan a route", "api:/alternatives": "Compare routes", "api:/status": "Live status (all countries but BE)",
   "api:/fr-status": "Live status France (old app copies)", "api:/be-status": "Belgium: sites", "api:/be-evse": "Belgium: one stall",
   "api:/geocode": "Address search", "api:/detours": "Detour minutes", "api:/places": "Place names", "api:/ndw-sites": "Extra chargers NL (NDW)",
-  "api:/extra-sites": "Extra chargers BE, FR, PT, DE", "api:/where": "Street and town",
+  "api:/extra-sites": "Extra chargers BE, FR, PT, DE", "api:/where": "Street and town", "api:/nearby": "Chargers near the destination",
   "svc:Routing": "openrouteservice: routes", "svc:Geocoder": "openrouteservice: addresses", "svc:Matrix": "openrouteservice: detours",
   "svc:Nominatim": "Nominatim (backup search)", "svc:Open Charge Map": "Open Charge Map", "svc:NDW": "NDW live status (NL)",
   "svc:MobiData BW": "MobiData BW live status (DE)", "svc:E-Control": "E-Control live status (AT)",
@@ -362,7 +432,7 @@ const QOS_NAMES = {
 // behind them. Keys not listed land in "Other".
 const QOS_GROUPS = [
   { title: "App: route", keys: ["api:/plan", "api:/alternatives", "api:/detours", "api:/geocode", "api:/where", "api:/places"] },
-  { title: "App: chargers", keys: ["api:/status", "api:/ndw-sites", "api:/extra-sites", "api:/be-status", "api:/be-evse", "api:/fr-status"] },
+  { title: "App: chargers", keys: ["api:/status", "api:/ndw-sites", "api:/extra-sites", "api:/nearby", "api:/be-status", "api:/be-evse", "api:/fr-status"] },
   { title: "Outside: route and search", keys: ["svc:Routing", "svc:Matrix", "svc:Geocoder", "svc:Nominatim"] },
   { title: "Outside: chargers and live status", keys: ["svc:Open Charge Map", "svc:NDW", "svc:MobiData BW", "svc:E-Control"] },
 ];
@@ -389,7 +459,7 @@ function qosHtml(d) {
   const keys = Object.keys(week);
   const h = d.health?.ors;
   const notice = h?.down && Date.now() - (h.lastFail || 0) < 15 * 60000
-    ? `<div class="card note small"><b>Route service notice is showing</b> in the app since ${new Date(h.since).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}; last failure ${new Date(h.lastFail).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.</div>` : "";
+    ? `<div class="card note small"><b>Route service notice is showing</b> in the app since ${new Date(h.since).toLocaleTimeString("en-GB", { timeZone: TZ_NL, hour: "2-digit", minute: "2-digit" })}; last failure ${new Date(h.lastFail).toLocaleTimeString("en-GB", { timeZone: TZ_NL, hour: "2-digit", minute: "2-digit" })}.</div>` : "";
   let qN = 0;
   if (!keys.length) return `<h2>Service health</h2>${notice}<div class="card small muted">No timings yet (collected from Worker .125 on).</div>`;
   const row = (k) => {
@@ -397,7 +467,7 @@ function qosHtml(d) {
     const ok = (q) => (q && q.n ? Math.round(((q.n - q.fail) / q.n) * 1000) / 10 : null);
     const okT = ok(t), okW = ok(w);
     const cls = (v) => (v == null ? "" : v < 95 ? " bad" : v < 99 ? " warn" : " good");
-    const lf = w.lastFail ? `last failure ${new Date(w.lastFail.at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${esc(String(w.lastFail.status))})` : "no failures";
+    const lf = w.lastFail ? `last failure ${new Date(w.lastFail.at).toLocaleString("en-GB", { timeZone: TZ_NL, weekday: "short", hour: "2-digit", minute: "2-digit" })} (${esc(String(w.lastFail.status))})` : "no failures";
     const id = `qd-${qN++}`; // details behind the row's ⓘ (0.8.3)
     return `<div class="qos" data-alert="${esc(k)}">
       <div class="qos-h"><span class="name">${esc(QOS_NAMES[k] || k.replace(/^\w+:/, ""))}<button type="button" class="gtitle qi" data-note="${id}" aria-expanded="false" aria-label="Details"><span class="info" aria-hidden="true">i</span></button><i class="bell"></i></span>
@@ -417,10 +487,11 @@ function qosHtml(d) {
 // run to log-<local date>.jsonl on the branch occ; this page reads it straight from GitHub (public repo,
 // no Worker call, no KV). Per source: how much of the day got a reading, per hour a coloured cell, and on
 // a tap the runs of that hour with their calls, tries, refusals and waits.
-const OL_URL = (date) => `https://raw.githubusercontent.com/RemcoNLD/apps/occ/log-${date}.jsonl?m=${Math.floor(Date.now() / 120000)}`;
+// 0.10.2: from the Worker (D1), since the job runs there (Worker 0.20.0).
+const OL_URL = (date) => `${WORKER}/occupancy/log?date=${date}`;
 const OL_SOURCES = [
   ["NL", "NDW (Netherlands)", "Since 28 Nov one download of NDW’s whole-country file per run (~4.5 MB, every Dutch charge point with its live status); when that fails or is stale, one call per planned box of Dutch sites, and every 6 h the boxes as a check against the file. Complete = every followed Dutch site read."],
-  ["OCPDB", "OCPDB (Germany)", "One call per followed brand; complete = every brand answered."],
+  ["OCPDB", "OCPDB (Germany)", "One call per followed brand, 10 s apart (2 s until 30 Nov); complete = every brand answered. A call refused 4 times (or 60 s of waiting) stops the run: OCPDB then pauses 10 min and is read every 10 min until it has been calm for 1–2 h."],
   ["E-Control", "E-Control (Austria)", "Through the Worker, a few sites per call."],
   ["FR", "France snapshot", "Read every run from the France live snapshot (no outside calls)."],
   ["PT", "Portugal snapshot", "Read every run from the Portugal live snapshot (no outside calls)."],
@@ -429,6 +500,8 @@ const olDate = (offset = 0) => new Date(Date.now() - offset * 86400000).toLocale
 let olDay = 0, olData = {}, olOpen = null; // olOpen = "SRC:hour"
 const olHm = (iso) => new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Europe/Amsterdam", hour: "2-digit", minute: "2-digit" });
 const olHour = (iso) => +new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Europe/Amsterdam", hour: "2-digit", hourCycle: "h23" });
+const olMin = (iso) => olHour(iso) * 60 + new Date(iso).getUTCMinutes(); // minutes since local midnight (Amsterdam's offset is whole hours)
+const OL_GRACE_MIN = 7;
 // One source in one run. "NL" combines NDW's file (since 28 Nov) and its boxes: the file when it gave
 // readings (with the boxes' check, if any), else the boxes (with why the file couldn't be used).
 function olEntry(r, k) {
@@ -455,7 +528,7 @@ function olTries(e) {
 function olRunLine(r, k) {
   const e = olEntry(r, k), t = `<span class="t">${olHm(r.t)}</span>`;
   if (!e) return `<div>${t}–</div>`;
-  if (!e.due) return `<div class="muted">${t}skipped: ${esc(e.why || "not due")}</div>`;
+  if (!e.due) return `<div class="muted">${t}skipped: ${esc(olTimes(e.why, r.t) || "not due")}</div>`;
   const res = olRes(e);
   const read = e.of ? `${fmt(e.read || 0)}/${fmt(e.of)}` : `${fmt(e.read || 0)} read`;
   const bits = [read];
@@ -468,28 +541,37 @@ function olRunLine(r, k) {
   if (e.fail) bits.push(`<span class="bad">${e.fail} failed</span>`);
   if (e.skipped) bits.push(`<span class="bad">${e.skipped} not tried</span>`);
   if (e.stop) bits.push(`<span class="bad">stopped: ${esc(e.stop)}</span>`);
-  if (e.until) bits.push(`paused until ${esc(e.until)}`);
-  if (e.why) bits.push(esc(e.why));
+  if (e.until) bits.push(`paused until ${esc(olTimes(e.until, r.t))}`);
+  if (e.error && !(e.read > 0)) bits.push(`<span class="bad">file: ${esc(e.error)}</span>`);
+  if (e.lastMod && e.error) bits.push(`NDW Last-Modified ${esc(new Date(e.lastMod).toLocaleTimeString("en-GB", { timeZone: TZ_NL, hour: "2-digit", minute: "2-digit" }))}${e.cache ? `, cache ${esc(e.cache)}` : ""}`);
+  if (r.runner && r.runner !== "cloudflare") bits.push(`by ${esc(r.runner)}`);
+  if (e.why) bits.push(esc(olTimes(e.why, r.t)));
   return `<div class="${res.c === "o" ? "warn" : res.c === "r" ? "bad" : ""}">${t}${bits.join(" · ")}</div>`;
 }
 function olHtml() {
   const date = olDate(olDay), d = olData[date];
   const label = new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   const nav = `<div class="ol-nav"><button type="button" data-ol-day="1"${olDay >= 7 ? " disabled" : ""}>‹</button><b>${olDay ? esc(label) : `Today, ${esc(label)}`}</b><button type="button" data-ol-day="-1"${olDay ? "" : " disabled"}>›</button></div>`;
-  const head = infoH2("Occupancy job", "What the occupancy job (every 5 minutes on GitHub) did per source: the day charts in the app come from these readings. The % is the share of the day’s 5-minute slots so far with a complete reading, so a source read every 10 minutes can reach 50% at most; that’s where gaps in the charts come from (the app bridges gaps up to 30 minutes). Cells: one per hour, green = complete readings, orange = partly, red = tried without result, grey = skipped (paused or not due). Tap a cell for that hour’s runs: calls, at which try they worked, refused answers (429 = too many requests, RA = the wait it asked for), seconds waited. Read straight from the branch occ, kept 8 days; not counted in Service health (that’s the Worker, i.e. the app’s own calls).");
+  const head = infoH2("Occupancy job", "What the occupancy job (every 5 minutes, in the Worker; without Workers Paid the fallback on GitHub or the Synology) did per source, with France and Portugal from their live snapshots: the day charts in the app come from these readings. The % is the share of the day’s 5-minute slots so far with a complete reading, so a source read every 10 minutes can reach 50% at most; that’s where gaps in the charts come from (the app bridges gaps up to 30 minutes). Cells: one per hour, green = complete readings, orange = partly, red = tried without result, grey = skipped (paused or not due). Tap a cell for that hour’s runs: calls, at which try they worked, refused answers (429 = too many requests, RA = the wait it asked for), seconds waited. Read from the Worker (D1), kept 8 days; each run says which runner did it; not counted in Service health (that’s the Worker, i.e. the app’s own calls).");
   if (!d) return `${head}${nav}<div class="card small muted">Loading…</div>`;
   if (d.error) return `${head}${nav}<div class="card small muted">${esc(d.error)}</div>`;
   const runs = d.runs;
   const now = new Date();
-  const slots = olDay ? 288 : Math.max(1, Math.floor((olHour(now.toISOString()) * 60 + now.getMinutes()) / 5) + 1);
+  // 0.14.1: today counts a 5-minute slot once it is OL_GRACE_MIN old (its run starts 0–3 min late, takes 1–2 min,
+  // and this page reloads every 2 min) or once a run is in it; before, the slot in progress counted at once, so
+  // a healthy source showed orange in the current hour (29 Nov 13:24: 4 of 5 = 80%).
+  const nowMin = olMin(now.toISOString()), withRun = new Set(runs.map((r) => Math.floor(olMin(r.t) / 5)));
+  const counts = (s) => olDay || s * 5 <= nowMin - OL_GRACE_MIN || withRun.has(s);
+  const curSlot = Math.floor(nowMin / 5);
+  const slots = olDay ? 288 : Math.max(1, Array.from({ length: curSlot + 1 }, (_, s) => s).filter(counts).length);
   const rows = OL_SOURCES.map(([k, name, note], n) => {
     const res = runs.map((r) => ({ r, ...olRes(olEntry(r, k)) }));
     const cov = Math.round((res.reduce((a, x) => a + x.f, 0) / slots) * 100);
     const hours = Array.from({ length: 24 }, (_, h) => {
       const inH = res.filter((x) => olHour(x.r.t) === h);
       if (!inH.length) return `<b class="${!olDay && h > olHour(now.toISOString()) ? "f" : "n"}" data-ol="${k}:${h}"></b>`;
-      // The hour in progress counts only its slots so far.
-      const per = !olDay && h === olHour(now.toISOString()) ? Math.max(1, Math.floor(now.getMinutes() / 5) + 1) : 12;
+      // The hour in progress counts only its slots so far that are old enough or already have a run (0.14.1).
+      const per = !olDay && h === olHour(now.toISOString()) ? Math.max(1, Array.from({ length: curSlot - h * 12 + 1 }, (_, i) => h * 12 + i).filter(counts).length) : 12;
       const f = Math.min(1, inH.reduce((a, x) => a + x.f, 0) / per), tried = inH.some((x) => x.c !== "p");
       const c = f >= 0.9 ? "g" : f >= 0.45 ? "o" : tried ? "r" : "p";
       return `<b class="${c}${olOpen === `${k}:${h}` ? " sel" : ""}" data-ol="${k}:${h}" title="${String(h).padStart(2, "0")}:00 ${Math.round(f * 100)}%"></b>`;
@@ -504,7 +586,7 @@ function olHtml() {
     const viaFile = k === "NL" ? due.filter((r) => ent(r).via === "file").length : 0;
     const det = `${esc(note)}<br>${fmt(runs.length)} runs, ${fmt(due.length)} read this source: ${full} complete, ${part} partly, ${bad} without result.${viaFile ? ` ${viaFile} from the file, ${due.length - viaFile} by boxes.` : ""}`
       + (sum("calls") ? `<br>${fmt(sum("calls"))} calls; worked ${Object.entries(tries).map(([t, v]) => `${fmt(v)} ${t === "1" ? "at the first try" : `at try ${t}`}`).join(", ") || "none"}; ${fmt(sum("refused"))} refused, ${fmt(sum("fail"))} failed after their tries, ${fmt(sum("skipped"))} not tried; waited ${Math.round(sum("wait"))} s in all.` : "")
-      + (lastBad ? `<br>Last problem ${olHm(lastBad.t)}: ${(() => { const x = ent(lastBad); return esc(x.stop || x.bad || (x.fail ? `${x.fail} failed` : `${x.refused} refused, worked after a retry`)); })()}.` : "");
+      + (lastBad ? `<br>Last problem ${olHm(lastBad.t)}: ${(() => { const x = ent(lastBad); return esc(x.stop || olTimes(x.bad, lastBad.t, true) || (x.fail ? `${x.fail} failed` : `${x.refused} refused, worked after a retry`)); })()}.` : "");
     const open = olOpen && olOpen.startsWith(`${k}:`) ? +olOpen.split(":")[1] : null;
     const list = open != null ? `<div class="ol-runs">${runs.filter((r) => olHour(r.t) === open).map((r) => olRunLine(r, k)).join("") || `<div class="muted">No runs in this hour.</div>`}</div>` : "";
     const cls = cov >= 90 ? " good" : cov >= 45 ? " warn" : " bad";
@@ -514,7 +596,7 @@ function olHtml() {
       <div class="ol-hours">${hours}</div>${list}</div>`;
   }).join("");
   const last = runs.at(-1);
-  const foot = last ? `<div class="small muted" style="margin-top:6px">Last run ${olHm(last.t)} (${last.secs} s)${last["NDW file"] ? "" : ""}.</div>` : "";
+  const foot = last ? `<div class="small muted" style="margin-top:6px">Last run ${olHm(last.t)} (${last.secs} s, ${esc(last.runner || "github")}).</div>` : "";
   return `${head}${nav}<div class="card">${runs.length ? rows + `<div class="ol-ax"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>` + foot : `<span class="small muted">No runs logged on this day (the log started on 28 Nov 2026).</span>`}</div>`;
 }
 async function olLoad(force = false) {
@@ -523,12 +605,46 @@ async function olLoad(force = false) {
   try {
     const res = await fetch(OL_URL(date), { cache: "no-store" });
     if (res.status === 404) olData[date] = { at: Date.now(), runs: [] };
-    else if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+    else if (!res.ok) throw new Error(`the server answered ${res.status}`);
     else olData[date] = { at: Date.now(), runs: (await res.text()).split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter(Boolean) };
   } catch (e) { olData[date] = { at: Date.now(), error: `Couldn’t read the job log: ${e.message}` }; }
   olPaint();
 }
 function olPaint() { const el = $("occlog"); if (el) el.innerHTML = olHtml(); }
+// ---- Runners and the nightly fold (0.12.0, Worker 0.22.0): from GET /admin/timer's "occ" (D1), loaded with the timer card.
+let occInfo = null;
+const RN_NAMES = { cloudflare: "Worker (Cloudflare)", github: "GitHub (fallback 1)", synology: "Synology (fallback 2)" };
+const olWhen = (iso) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/Amsterdam", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const olDayName = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+function occRunHtml() {
+  const o = occInfo;
+  const head = infoH2("Runners and nightly fold", "Who runs the occupancy job. With Workers Paid the Worker runs it every 5 minutes; when its heartbeat is over 10 minutes old the fallback on GitHub takes over, and when GitHub’s is over 20 minutes old too, the Synology. Each runner writes a heartbeat in D1 after every run (with the number of readings). An alert opens when every runner has been silent for 15 minutes. The nightly fold (after 00:10 UTC, inside the first run of the day) adds finished days to the weekday profiles (the dashed “Normaal” line in the app) and archives them; an alert opens when it hasn’t run for 30 hours. A day not folded stays in the tiles, so nothing is lost meanwhile.");
+  if (!o) return `${head}<div class="card small muted">Loading…</div>`;
+  if (o.error) return `${head}<div class="card small error">${esc(o.error)}</div>`;
+  const lim = o.silentLimitMin || 15;
+  const rows = ["cloudflare", "github", "synology"].map((r) => {
+    const v = o.runners?.[r], t = Date.parse(v?.at || ""), min = Number.isFinite(t) ? (Date.now() - t) / 60000 : null;
+    const c = min == null ? "" : min <= 10 ? "g" : min <= 20 ? "o" : "";
+    const now = o.newest === r && o.silentMin != null && o.silentMin <= lim;
+    const what = min == null ? `<span class="muted">never</span>` : `${esc(ago(v.at))}${v.readings != null ? ` · ${fmt(v.readings)} readings` : ""}${now ? ` · <span class="rnow">runs it now</span>` : ""}`;
+    return `<i class="${c}"></i><div>${esc(RN_NAMES[r])}: ${what}</div>`;
+  }).join("");
+  const silent = o.newestAt && o.silentMin > lim ? `<i class="r"></i><div class="error"><b>Every runner silent</b> since ${esc(olWhen(o.newestAt))}</div>`
+    : !o.newestAt ? `<i class="r"></i><div class="error"><b>No heartbeat yet</b></div>` : "";
+  const busy = o.busy ? `<div class="small muted">A run is busy (started ${esc(olHm(o.busy.at))}${o.busy.runner ? ` by ${esc(o.busy.runner)}` : ""}).</div>` : "";
+  const f = o.fold, L = f?.last;
+  let fold;
+  if (!f || !L?.at) fold = `<i></i><div>Nightly fold: <span class="muted">not run yet (first one after 00:10 UTC, ~01:10 Dutch time)</span></div>`;
+  else {
+    const late = Date.now() - Date.parse(L.at) > (o.foldLateH || 30) * 3600000;
+    const days = (L.dates || []).map((d) => { const x = L.days?.[d]; return `${esc(olDayName(d))}${x ? ` (${fmt(x.sites)} sites archived, ${fmt(x.folded)} in the profile)` : ""}`; });
+    const shown = days.length > 2 ? `${days.length} days (${esc(olDayName(L.dates[0]))} – ${esc(olDayName(L.dates.at(-1)))})` : days.join(", ");
+    fold = `<i class="${late ? "r" : "g"}"></i><div${late ? ' class="error"' : ""}>Nightly fold: ${late ? "<b>late</b>, " : ""}last ${esc(olWhen(L.at))}${L.runner && L.runner !== "cloudflare" ? ` by ${esc(L.runner)}` : ""}${shown ? `: ${shown}` : ""}${L.rebuilt ? " · rebuilt from the tiles" : ""}
+      <span class="muted">· ${fmt(f.folded)} days folded in all${L.profiles ? `, profiles for ${fmt(L.profiles)} sites` : ""}${f.store !== "d1" ? " · profile still from GitHub (rebuilt in D1 at the next fold)" : ""}</span></div>`;
+  }
+  const mode = o.inWorker === false ? `<div class="small muted">The Worker doesn’t run the job now (no Workers Paid or no D1): the fallback should.</div>` : "";
+  return `${head}<div class="card small"><div class="rn">${silent}${rows}${fold}</div>${busy}${mode}</div>`;
+}
 document.addEventListener("click", (e) => {
   const nav = e.target.closest("[data-ol-day]");
   if (nav) { olDay = Math.max(0, Math.min(7, olDay + +nav.dataset.olDay)); olOpen = null; olPaint(); olLoad(); return; }
@@ -674,9 +790,9 @@ function render(d) {
     }).join("")}
 `;
   }
-  html += qosHtml(d);
-  html += `<div id="occlog">${olHtml()}</div>`;
   $("out").innerHTML = html;
+  $("qosOut").innerHTML = qosHtml(d);
+  $("occOut").innerHTML = `<div id="occrun">${occRunHtml()}</div><div id="occlog">${olHtml()}</div>`;
   olLoad();
   paintBells();
   // Tapping a bar shows that day's number under the row's bars; tapping it again hides it.
@@ -710,12 +826,40 @@ function showLoggedIn(on) {
   $("login").hidden = on;
   $("session").hidden = !on;
   $("debugRoute").hidden = !on;
+  $("tabs").hidden = !on;
+  document.querySelectorAll(".tab").forEach((t) => { t.hidden = on ? t.dataset.tab !== curTab : true; });
 }
+// ---- Tabs (0.11.0): Status (alerts, service health), Usage (today, 7 days), Jobs (timer, occupancy job, road
+// closures), Settings (settings, notifications, debug routes). The last one used is remembered on this device; a
+// notification opens the tab it is about (#incident= → Status, #timer → Jobs, #notifications → Settings).
+const TAB_KEY = "evailability-admin-tab";
+let curTab = (() => {
+  if (/^#incident=/.test(location.hash)) return "status";
+  if (location.hash === "#timer") return "jobs";
+  if (location.hash === "#notifications") return "settings";
+  try { return localStorage.getItem(TAB_KEY) || "status"; } catch (_) { return "status"; }
+})();
+function showTab(name) {
+  if (!document.querySelector(`.tab[data-tab="${name}"]`)) name = "status";
+  const changed = name !== curTab;
+  curTab = name;
+  try { localStorage.setItem(TAB_KEY, name); } catch (_) {}
+  document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  if (!$("tabs").hidden) document.querySelectorAll(".tab").forEach((t) => { t.hidden = t.dataset.tab !== name; });
+  if (changed) window.scrollTo(0, 0);
+  if (name === "status" && settingsToken && changed && Date.now() - errsLoadedAt > 60000) loadErrors();
+  if (name === "settings" && settingsToken && (changed || !routesLoadedAt) && Date.now() - routesLoadedAt > 60000) loadRouteList();
+  if (name === "jobs" && settingsToken) { olLoad(); if (changed && $("timerInfo")) loadTimerInfo(); if (changed && $("closInfo") && !$("closInfo").querySelector("[data-filerun]:disabled")) loadClosuresInfo(); }
+}
+$("tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
+// Badges: open incidents on Status, failing timer jobs on Jobs.
+function setBadge(id, n) { const b = $(id); if (!b) return; b.hidden = !n; b.textContent = n || ""; }
 
 async function load(token = $("pw").value.trim()) {
   if (!token) return;
   $("msg").hidden = true;
   $("out").innerHTML = `<p class="muted">Loading…</p>`;
+  showTab(curTab);
   try {
     const res = await fetch(`${WORKER}/admin/usage`, { headers: { Authorization: `Bearer ${token}` } });
     const data = await res.json().catch(() => ({}));
@@ -734,8 +878,10 @@ async function load(token = $("pw").value.trim()) {
     loadSettings(token);
     settingsToken = token;
     loadAlerts();
+    if (curTab === "settings") loadRouteList();
+    loadErrors();
   } catch (e) {
-    $("out").innerHTML = "";
+    $("out").innerHTML = ""; $("qosOut").innerHTML = ""; $("occOut").innerHTML = "";
     $("msg").textContent = e.message;
     $("msg").hidden = false;
   }
@@ -797,14 +943,15 @@ function renderSettings(data, msg = "") {
   }).join("");
   $("settings").innerHTML = `<h2>Settings</h2><div class="card group">${rows}
     <div class="small muted" id="setMsg">${esc(msg || data.note || "")}</div></div>
-    <h2>Road closures</h2><div class="card small" id="closInfo">Loading…</div>
-    ${infoH2("GitHub timer", "Starts the GitHub jobs every 5 minutes as the GitHub App (Portugal and France live, occupancy, road closures when due).", ' id="timer"')}<div class="card small" id="timerInfo">Loading…</div>
     <h2 id="notifications">Notifications</h2><div class="card small" id="pushInfo">Loading…</div>`;
+  // Jobs tab (0.11.0): the timer and road closures; the occupancy job log sits between them.
+  if (!$("timerInfo")) $("timerSec").innerHTML = `${infoH2("Timer", "Every 5 minutes: with Workers Paid the Worker makes France and Portugal live and runs the occupancy job itself; otherwise the fallback (GitHub, then the Synology) does, which the timer also starts on GitHub. Once an hour the Worker makes road closures and the Germany and Portugal indexes when they are due. The rows say when each file was made; a row fails when a file is older than the fallback should have allowed.", ' id="timer"')}<div class="card small" id="timerInfo">Loading…</div>`;
+  if (!$("closInfo")) $("closSec").innerHTML = `${infoH2("Road closures and indexes", "Road closures (NL from NDW, DE from Autobahn GmbH) every few hours (the interval under Settings), the Germany index (MobiData BW) and the Portugal index (MOBI.E) weekly. With Workers Paid the Worker makes them once an hour when due; when a file is late (closures twice the interval, an index 8 days) the fallback runner does it: GitHub, then the Synology an hour later. Until the first run the copy in the repo is used. When a country’s source fails, its closures from the last file stay (those still in force). Run now waits for the run (up to a minute or two).")}<div class="card small" id="closInfo">Loading…</div>`;
   SET_DEFS = Object.fromEntries(data.settings.map((x) => [x.key, x]));
   loadClosuresInfo(Number(data.settings.find((x) => x.key === "closuresHours")?.value));
   loadTimerInfo();
   loadPush();
-  if (location.hash === "#timer") setTimeout(() => $("timer")?.scrollIntoView(), 300);
+  if (location.hash === "#timer") showTab("jobs");
 }
 // ---- Push notifications (Web Push): the Worker sends one when a timer job fails or works again, the
 // route service goes down or back, or a GitHub job fails. iPhone: only in the home-screen app (iOS 16.4+).
@@ -843,7 +990,7 @@ async function loadPush(msg = "", isError = false) {
     }
     const here = mine && d.subs.some((x) => x.endpoint === mine.endpoint);
     const list = d.subs.length ? d.subs.map((x) => `<div class="push-dev"><span>${esc(x.label)}${mine && x.endpoint === mine.endpoint ? " <b>(this device)</b>" : ""}
-        <span class="muted">· since ${esc(new Date(x.added).toLocaleDateString("en-GB", { day: "numeric", month: "short" }))}</span></span>
+        <span class="muted">· since ${esc(new Date(x.added).toLocaleDateString("en-GB", { timeZone: TZ_NL, day: "numeric", month: "short" }))}</span></span>
         <button type="button" class="link" data-unsub="${esc(x.endpoint)}">Remove</button></div>`).join("")
       : `<div class="muted">No device gets notifications yet.</div>`;
     let actions;
@@ -916,29 +1063,62 @@ if ("serviceWorker" in navigator) {
     if (e.data?.type === "push" && settingsToken) { loadTimerInfo(); loadAlerts(); }
     if (e.data?.type === "open") {
       const h = new URL(e.data.url || "admin.html#timer", location.href).hash;
-      if (h.startsWith("#incident=")) { location.hash = h; if (settingsToken) loadAlerts(); return; }
-      location.hash = "timer"; $("timer")?.scrollIntoView(); if (settingsToken) loadTimerInfo();
+      if (h.startsWith("#incident=")) { showTab("status"); location.hash = h; if (settingsToken) loadAlerts(); return; }
+      showTab("jobs"); if (settingsToken) loadTimerInfo();
     }
   });
 }
-// Last run of the GitHub job that fetches planned road closures (data/closures.json on this site).
-async function loadClosuresInfo(hours) {
-  const run = `<a href="https://github.com/RemcoNLD/apps/actions/workflows/closures.yml" target="_blank" rel="noopener">update now</a>`;
+// Road closures and the Germany/Portugal indexes (Worker 0.23.0, GET/POST /admin/files): when each file was made, by
+// whom, the last attempt, and Run now. hours: the closures interval from Settings (the answer carries it too).
+let filesData = null;
+const FILE_FLAG = { nl: "🇳🇱", de: "🇩🇪" };
+function filesHtml(d, note) {
+  if (!d) return "Loading…";
+  if (d.error) return `<span class="error">${esc(d.error)}</span>`;
+  const by = (j) => j.from === "d1" ? (j.runner === "cloudflare" ? "by the Worker" : `by the fallback (${esc(j.runner || "?")})`) : j.from === "asset" ? "repo copy, no run yet" : "";
+  const when = (t) => new Date(t).toLocaleString("en-GB", { timeZone: "Europe/Amsterdam", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const age = (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} days ago`);
+  const rows = Object.entries(d.jobs || {}).map(([job, j]) => {
+    const late = j.ageH != null && j.ageH > (d.late?.[job] ?? Infinity);
+    let main = "";
+    if (job === "closures") {
+      const src = j.info?.sources;
+      main = src ? `<div class="cl-row">${Object.entries(src).map(([k, v]) => `<span class="cl-src">${FILE_FLAG[k] || esc(k.toUpperCase())} ${v.ok ? `<b>${fmt(v.count)}</b>` : `<span class="error">failed${v.kept ? `, kept ${fmt(v.kept)}` : ""}</span>`}</span>`).join("")}</div>` : "";
+      const errs = src ? Object.entries(src).filter(([, v]) => !v.ok).map(([k, v]) => `${k.toUpperCase()}: ${esc(v.error || "?")}`) : [];
+      if (errs.length) main += `<div class="small error">${errs.join(" · ")}</div>`;
+    } else if (j.info?.sites != null) main = `<div><b>${fmt(j.info.sites)}</b> sites</div>`;
+    const made = j.at ? `${late ? '<b class="error">Late</b>: ' : ""}made ${esc(when(j.at))}, ${age(j.ageH)} · ${by(j)}${j.info?.secs != null ? ` · ${j.info.secs} s` : ""}` : `<span class="error">no file yet</span>`;
+    const tried = j.run && !j.run.ok ? `<div class="small error">Last try ${esc(when(j.run.at))} (${esc(j.run.runner)}) failed: ${esc(j.run.msg || "?")}</div>` : "";
+    const btn = d.inWorker ? `<button type="button" class="link" data-filerun="${esc(job)}">Run now</button>` : "";
+    return `<div class="fj"><div class="fj-h"><b>${esc(j.title || job)}</b>${btn}</div>${main}<div class="muted">${made}</div>${tried}</div>`;
+  }).join("");
+  const busy = d.busy ? `<div class="muted">A run is busy (${esc(d.busy.job)}, started ${esc(when(d.busy.at))} by ${esc(d.busy.runner)}).</div>` : "";
+  const off = d.inWorker ? "" : `<div class="muted">The Worker makes these only with Workers Paid; meanwhile the fallback runner does when a file is late.</div>`;
+  return `${note || ""}${rows}${busy}${off}`;
+}
+async function loadClosuresInfo(hours, run = null) {
+  const box = $("closInfo");
+  if (!box) return;
+  let note = "";
   try {
-    const res = await fetch(`data/closures.json?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) throw new Error(res.status === 404 ? "No update has run yet." : `Error ${res.status}`);
-    const d = await res.json();
-    const when = new Date(d.generatedAt);
-    const ago = Math.round((Date.now() - when) / 36e5);
-    const FLAG = { nl: "🇳🇱", de: "🇩🇪", be: "🇧🇪", fr: "🇫🇷", at: "🇦🇹" };
-    const src = Object.entries(d.sources || {}).map(([k, v]) =>
-      `<span class="cl-src">${FLAG[k] || esc(k.toUpperCase())} ${v.ok ? `<b>${fmt(v.count)}</b>` : `<span class="error">failed (${esc(v.error || "?")})</span>`}</span>`).join("");
-    const state = ago > (hours || d.hours || 12) + 8 ? `<b class="error">Late</b>: older than the interval allows. ` : "";
-    const at = when.toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
-    $("closInfo").innerHTML = `<div class="cl-row">${src}</div><div class="muted">${state}Updated ${esc(at)}, ${ago} h ago · ${run}</div>`;
+    const res = await fetch(`${WORKER}/admin/files`, run ? { method: "POST", headers: { Authorization: `Bearer ${settingsToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ job: run }) }
+      : { headers: { Authorization: `Bearer ${settingsToken}` } });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+    filesData = d;
+    if (run && d.result) note = `<div class="${d.result.ok ? "" : "error"}"><b>${esc(d.jobs?.[run]?.title || run)}</b>: ${d.result.ok ? "done" : "failed"}, ${esc(d.result.msg || "")} (${d.result.secs} s)</div>`;
   } catch (e) {
-    $("closInfo").innerHTML = `${esc(e.message)} ${run}`;
+    if (run) note = `<div class="error">Run now: ${esc(e.message)}</div>`;
+    else filesData = { error: e.message };
   }
+  box.innerHTML = filesHtml(filesData, note);
+  box.querySelectorAll("[data-filerun]").forEach((b) => {
+    b.onclick = () => {
+      box.querySelectorAll("[data-filerun]").forEach((x) => { x.disabled = true; });
+      b.textContent = "Running…";
+      loadClosuresInfo(hours, b.dataset.filerun);
+    };
+  });
 }
 // The Worker's 5-minute timer that starts the GitHub jobs (Portugal live, France live, Road closures, Occupancy) through the
 // GitHub App. GET: its state; "Check now" (POST) signs in as the App without starting anything.
@@ -954,9 +1134,12 @@ async function loadTimerInfo(check = false) {
       : `<div data-alert="job:${k}">${name}<i class="bell"></i>: ${j.ok ? "<b>OK</b>" : `<b class="error">failing</b>`}, ${esc(j.msg || "")} <span class="muted">· since ${esc(ago(j.since))}${j.startedAt ? ` · last started ${esc(ago(j.startedAt))}` : ""}</span></div>`;
     const check2 = check ? (d.ok ? `<div><b>Check OK</b>: ${d.steps.map(esc).join("; ")}.</div>`
       : `<div class="error"><b>Check failed</b>: ${esc(d.error || "?")}</div>`) : "";
-    box.innerHTML = `${check2}${job("Portugal live", st.pt, "pt")}${job("France live", st.fr, "fr")}${job("Road closures", st.closures, "closures")}${job("Occupancy", st.occ, "occ")}
+    box.innerHTML = `${check2}${job("Portugal live", st.pt, "pt")}${job("France live", st.fr, "fr")}${job("Road closures", st.closures, "closures")}${st.deindex ? job("Germany index", st.deindex, "deindex") : ""}${st.ptindex ? job("Portugal index", st.ptindex, "ptindex") : ""}${job("Occupancy", st.occ, "occ")}${st.runners ? job("Occupancy runners", st.runners, "runners") : ""}${st.fold ? job("Nightly fold", st.fold, "fold") : ""}
       <div><button type="button" class="link" id="timerCheck">Check now</button></div>`;
     $("timerCheck").onclick = () => loadTimerInfo(true);
+    setBadge("tbJobs", ["pt", "fr", "closures", "deindex", "ptindex", "occ", "runners", "fold"].filter((k) => st[k] && st[k].ok === false).length);
+    occInfo = d.occ || (d.occ === null ? { error: "No D1 database bound to the Worker." } : occInfo);
+    const rn = $("occrun"); if (rn) rn.innerHTML = occRunHtml();
     paintBells();
   } catch (e) {
     box.innerHTML = `<span class="error">${esc(e.message)}</span>`;
@@ -1062,7 +1245,7 @@ function renderRoute(rec, id) {
   const roadRows = (r.roads || []).map((x) => `<tr><td>${esc(x.ref)}</td><td>${esc(x.country || "")}</td><td class="n">${x.fromKm}</td><td class="n">${x.toKm}</td><td class="n">${(x.toKm - x.fromKm).toFixed(1)}</td></tr>`);
   const stRows = (app.stations || []).map((x) => `<tr><td class="n">${x.alongKm}</td><td>${esc(x.brand)}</td><td>${esc(x.name)}</td><td>${esc(x.country || "")}</td><td class="n">${x.offRouteKm}</td><td class="n">${x.maxKw ?? ""}</td><td>${x.status ? esc(`${x.status.available ?? "?"}/${x.status.total ?? "?"}`) : "–"}</td><td>${esc(x.road || "")}</td></tr>`);
   const sum = [
-    ["Id", `#${id}`], ["Planned", new Date(rec.at).toLocaleString()], ["Worker", rec.worker],
+    ["Id", `#${id}`], ["Planned", new Date(rec.at).toLocaleString("en-GB", { timeZone: TZ_NL })], ["Worker", rec.worker],
     ["From", ll(req.from)], ["Via", (req.via || []).map(ll).join(" · ") || "–"], ["To", ll(req.to)],
     ["Distance", `${r.distanceKm} km`], ["Time", `${r.durationMin} min`], ["Brands", (app.brands || []).join(", ")],
     ["Roads", (r.roads || []).map((x) => x.ref).join(" › ") || "–"],
@@ -1100,6 +1283,103 @@ $("routeShow").addEventListener("click", async () => {
 });
 $("routeId").addEventListener("keydown", (e) => { if (e.key === "Enter") $("routeShow").click(); });
 
+// ---- 0.14.0: the Worker's own errors (Worker 0.24.0, GET /admin/errors): Status tab, under Service health.
+let errsLoadedAt = 0;
+async function loadErrors() {
+  if (!settingsToken) return;
+  $("errSec").hidden = false;
+  const box = $("errList");
+  try {
+    const res = await fetch(`${WORKER}/admin/errors?hours=72`, { headers: { Authorization: `Bearer ${settingsToken}` } });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+    errsLoadedAt = Date.now();
+    const list = d.errors || [];
+    box.innerHTML = `<div class="rl-head"><b>Last 3 days</b><span class="small muted">${list.length}${list.length >= 200 ? "+" : ""} <button type="button" class="link" data-errrefresh>↻</button></span></div>`
+      + (list.length ? list.map((e) => `<details><summary>${esc(rlWhen(e.at))} · <b>${esc(e.status ?? e.kind)}</b> ${esc(e.kind === "cron" ? `job ${e.path}` : e.path)} · ${esc(e.msg)}</summary>
+        <div class="em">ray ${esc(e.ray)}${e.app ? ` · app ${esc(e.app)}` : ""}${e.user ? ` · ${esc(e.user)}` : ""}${e.dev ? ` · device ${esc(e.dev)}` : ""} · ${esc(e.kind)}</div>${e.detail ? `<pre>${esc(e.detail)}</pre>` : ""}</details>`).join("")
+        : `<div class="small muted">No errors in the last 3 days.</div>`);
+  } catch (err) {
+    box.innerHTML = `<div class="small error">Couldn’t load the errors: ${esc(err.message)} <button type="button" class="link" data-errrefresh>Try again</button></div>`;
+  }
+}
+$("errList").addEventListener("click", (e) => { if (e.target.closest("[data-errrefresh]")) loadErrors(); });
+
+// ---- 0.14.0: the latest stored routes as a list (Worker 0.24.0, GET /admin/routes), each with View and Download.
+// Loaded when the Settings tab opens (one KV list operation per load) and with ↻.
+let routesLoadedAt = 0;
+const RL_DAYS = ["zo", "ma", "di", "wo", "do", "vr", "za"], RL_MONTHS = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+function rlWhen(iso) {
+  if (!iso) return "?";
+  const d = new Date(iso), p = (n) => String(n).padStart(2, "0");
+  // Dutch time, as on the app's debug line
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Amsterdam", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  const wd = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[parts.weekday];
+  return `${RL_DAYS[wd]} ${+parts.day} ${RL_MONTHS[+parts.month - 1]} ${parts.hour}:${parts.minute}`;
+}
+function routeRow(r) {
+  const what = r.meta ? `${esc(r.from || "?")} → ${esc(r.to || "?")}` : `<span class="muted">stored before Worker 0.24: no names yet</span>`;
+  const bits = [r.km != null ? `${r.km} km` : "", r.vias ? `via ${r.vias}${r.via ? ` (${esc(r.via)})` : ""}` : "", r.user ? esc(r.user) : "", r.worker ? `W${esc(r.worker)}` : ""].filter(Boolean);
+  return `<div class="rl" data-rid="${esc(r.id)}"><div class="rl-t">${esc(rlWhen(r.at))} · <code>#${esc(r.id)}</code> · ${what}</div>
+    <div class="rl-s">${bits.join(" · ") || "&nbsp;"}</div>
+    <div class="rl-b"><button type="button" class="link" data-rview="${esc(r.id)}">View</button><button type="button" class="link" data-rdown="${esc(r.id)}">Download</button></div></div>`;
+}
+async function loadRouteList() {
+  const box = $("routeList");
+  if (!box || !settingsToken) return;
+  box.innerHTML = `<div class="small muted">Loading stored routes…</div>`;
+  try {
+    const res = await fetch(`${WORKER}/admin/routes`, { headers: { Authorization: `Bearer ${settingsToken}` } });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+    routesLoadedAt = Date.now();
+    const list = d.routes || [];
+    box.innerHTML = `<div class="rl-head"><b>Latest stored routes</b><span class="small muted">${list.length < (d.total || 0) ? `${list.length} of ${d.total}` : `${list.length}`} · kept ${d.keptDays || 30} days <button type="button" class="link" data-rrefresh>↻</button></span></div>`
+      + (list.length ? list.map(routeRow).join("") : `<div class="small muted">No stored routes. Plan a route in the app with Debug mode on (Help).</div>`);
+  } catch (err) {
+    box.innerHTML = `<div class="small error">Couldn’t load the list: ${esc(err.message)} <button type="button" class="link" data-rrefresh>Try again</button></div>`;
+  }
+}
+async function fetchRoute(id) {
+  const res = await fetch(`${WORKER}/debug/route/${encodeURIComponent(id)}`, { headers: { "X-Access": savedToken() } });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Error ${res.status}`);
+  return res.text();
+}
+function saveJson(text, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+$("routeList").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-rrefresh]")) { loadRouteList(); return; }
+  const v = e.target.closest("[data-rview]"), dn = e.target.closest("[data-rdown]");
+  if (!v && !dn) return;
+  const id = (v || dn).dataset.rview || (v || dn).dataset.rdown, btn = v || dn, label = btn.textContent;
+  btn.textContent = "…"; btn.disabled = true;
+  try {
+    const text = await fetchRoute(id);
+    if (v) {
+      const rec = JSON.parse(text);
+      renderRoute(rec, id);
+      document.querySelectorAll("#routeList .rl.open").forEach((x) => x.classList.remove("open"));
+      btn.closest(".rl")?.classList.add("open");
+      // Fill in a row stored without names, now that its content is known.
+      const row = btn.closest(".rl"), req = rec.request || {}, r = rec.app?.route || {};
+      if (row && row.querySelector(".rl-t .muted")) {
+        const ll = (p) => (Array.isArray(p) ? `${(+p[1]).toFixed(4)}, ${(+p[0]).toFixed(4)}` : "?");
+        row.querySelector(".rl-t").innerHTML = `${esc(rlWhen(rec.at))} · <code>#${esc(id)}</code> · ${esc(req.fromLabel || ll(req.from))} → ${esc(req.toLabel || ll(req.to))}`;
+        row.querySelector(".rl-s").textContent = [r.distanceKm != null ? `${r.distanceKm} km` : "", (req.via || []).length ? `via ${(req.via || []).length}` : "", rec.worker ? `W${rec.worker}` : ""].filter(Boolean).join(" · ");
+      }
+    } else saveJson(text, `evailability-route-${id}.json`);
+  } catch (err) {
+    $("routeMsg").textContent = `#${id}: ${err.message}`;
+    $("routeMsg").classList.add("error");
+  } finally { btn.textContent = label; btn.disabled = false; }
+});
+
 // ---- Debug routes: a routing result the Worker kept for a plan made in debug mode, as a JSON file.
 $("debugRoute").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-part]");
@@ -1117,7 +1397,7 @@ $("debugRoute").addEventListener("click", async (e) => {
     if (!part) {
       try {
         const rec = JSON.parse(text), r = rec.app?.route || {};
-        msg.textContent = `${id}: planned ${new Date(rec.at).toLocaleString()} · ${r.distanceKm} km · ${(rec.app?.stations || []).length} chargers · Worker ${rec.worker} · ${Math.round(text.length / 1024)} kB`;
+        msg.textContent = `${id}: planned ${new Date(rec.at).toLocaleString("en-GB", { timeZone: TZ_NL })} · ${r.distanceKm} km · ${(rec.app?.stations || []).length} chargers · Worker ${rec.worker} · ${Math.round(text.length / 1024)} kB`;
       } catch (_) { msg.textContent = "Downloaded."; }
     } else msg.textContent = `Downloaded (${Math.round(text.length / 1024)} kB).`;
     const a = document.createElement("a");
@@ -1158,9 +1438,9 @@ async function loadAlerts(body) {
     return false;
   }
 }
-const tOnly = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
-const whenT = (ms) => (sameDay(ms, Date.now()) ? tOnly(ms) : new Date(ms).toLocaleString("en-GB", { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+const tOnly = (ms) => new Date(ms).toLocaleTimeString("en-GB", { timeZone: TZ_NL, hour: "2-digit", minute: "2-digit" });
+const sameDay = (a, b) => nlDay(a) === nlDay(b);
+const whenT = (ms) => (sameDay(ms, Date.now()) ? tOnly(ms) : new Date(ms).toLocaleString("en-GB", { timeZone: TZ_NL, weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
 const durT = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
 const incName = (x) => x.name || AL?.targets.find((t) => t.key === x.key)?.name || x.key;
 function ackText(x) {
@@ -1183,6 +1463,7 @@ function renderAlerts() {
   $("alLog").onclick = showLog;
   $("alDefaults").onclick = showDefaults;
   $("alerts").querySelectorAll("[data-inc]").forEach((el) => el.onclick = () => showIncident(el.dataset.inc));
+  setBadge("tbStatus", open.filter((x) => !ackText(x)).length);
 }
 // Bell per row: grey = default rule, blue = own rule, red = an open incident, crossed out = off.
 function paintBells() {
@@ -1340,7 +1621,11 @@ function showLog() {
   $("dlgIn").querySelectorAll("[data-inc]").forEach((el) => el.onclick = () => showIncident(el.dataset.inc));
   if ($("lClear")) $("lClear").onclick = async () => { if (confirmTwice($("lClear")) && await loadAlerts({ action: "clear-log" })) showLog(); };
 }
-window.addEventListener("hashchange", () => { if (/^#incident=/.test(location.hash) && settingsToken) loadAlerts(); });
+window.addEventListener("hashchange", () => {
+  if (/^#incident=/.test(location.hash)) { showTab("status"); if (settingsToken) loadAlerts(); }
+  else if (location.hash === "#timer") showTab("jobs");
+  else if (location.hash === "#notifications") showTab("settings");
+});
 
 $("login").addEventListener("submit", (e) => { e.preventDefault(); load(); });
 $("refresh").addEventListener("click", () => load(savedToken()));
@@ -1349,7 +1634,10 @@ $("logout").addEventListener("click", () => {
   $("out").innerHTML = "";
   $("settings").innerHTML = "";
   $("alerts").innerHTML = "";
+  for (const id of ["qosOut", "occOut", "timerSec", "closSec"]) $(id).innerHTML = "";
   $("routeView").innerHTML = "";
+  $("routeList").innerHTML = ""; routesLoadedAt = 0;
+  $("errList").innerHTML = ""; $("errSec").hidden = true; errsLoadedAt = 0;
   showLoggedIn(false);
   $("pw").focus();
 });

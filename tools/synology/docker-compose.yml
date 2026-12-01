@@ -1,0 +1,17 @@
+# EVailability fallback runner on the Synology (third in line: Cloudflare, GitHub, Synology). See README.md here.
+# Container Manager → Project → Create → path: the folder holding apps-main (with this file in tools/synology/).
+services:
+  evailability-fallback:
+    image: python:3.12-slim
+    container_name: evailability-fallback
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ../..:/app:ro          # apps-main (only tools/ and data/ are used; read-only)
+    env_file:
+      - ./synology.env         # CF_ACCOUNT_ID, CF_D1_ID, CF_D1_TOKEN (copy synology.env.example)
+    environment:
+      TZ: Europe/Amsterdam
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: ["sh", "-c", "while true; do python3 -I tools/occ-fallback.py --runner synology; sleep 300; done"]
+    mem_limit: 1g              # NDW's file is ~37 MB of JSON once unzipped: a run peaks at a few hundred MB

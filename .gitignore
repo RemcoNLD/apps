@@ -1,1 +1,6 @@
 __pycache__/
+.wrangler/
+node_modules/
+seed/
+tools/synology/synology.env
+tools/fixtures/

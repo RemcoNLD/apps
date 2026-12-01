@@ -1,7 +1,7 @@
-# Cloudflare Worker for EVailability (evailability.html). Still named "ionity" until its secrets are
-# copied to a Worker named "evailability"; then change name below and WORKER in the app and admin page. (Deploys run on changes to src/evailability-worker.js or this file.)
+# Cloudflare Worker for EVailability (evailability.html), at https://evailability.remco-dv.workers.dev.
+# Renamed from "ionity" on 28 Nov 2026 in the Cloudflare dashboard (a rename keeps its secrets, KV and timer).
 # Deployed by .github/workflows/deploy-worker.yml. Secrets (API keys) live in Cloudflare only.
-name = "ionity"
+name = "evailability"
 main = "src/evailability-worker.js"
 compatibility_date = "2025-09-01"
 workers_dev = true
@@ -12,13 +12,39 @@ keep_vars = true
 binding = "USAGE"
 id = "b52b6fe114a244a3a87f3a5cb5db3c73"
 
+# 0.20.0 (28 Nov 2026): the pages are served by this Worker too (static assets from the repo, minus what
+# .assetsignore leaves out), so the app no longer depends on GitHub Pages. An asset is served as is; any
+# other path goes to the Worker. index.html is left out, because GET / is the Worker's health check.
+[assets]
+directory = "."
+binding = "ASSETS"
+html_handling = "none"
+not_found_handling = "none"
+
+# 0.20.0: the occupancy job's data (src/occ-job.js): tiles, run log, pace. Made by wrangler at the first deploy
+# (no database_id needed with wrangler 4); the tables are made by the Worker itself.
+[[d1_databases]]
+binding = "DB"
+database_name = "evailability-occ"
+
+# 0.24.0 (29 Nov 2026, Remco: "Voeg nog maar wel even die workers log toe"): Workers Logs, kept by Cloudflare
+# (dashboard → Workers → evailability → Observability; Paid: 20 million events a month, 7 days; Free: 200,000 a day,
+# 3 days). Every request and cron run is logged with its console.log lines; errors are one JSON line each
+# ({ev: "error", ray, path, status, msg, stack, app, dev, user}), so a ray from an app screenshot finds it.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 # Deploy id and time, for the version fingerprint (GET / -> deployId, deployedAt)
 [version_metadata]
 binding = "CF_VERSION_METADATA"
 
-# Starts the GitHub jobs (Portugal live, Road closures) every 5 minutes; see "timer" in the Worker.
+# Every 5 minutes: the timer and, with Workers Paid, France/Portugal live and the occupancy job in the Worker itself
+# (0.20.0, 0.21.0); see "timer" and occTick in the Worker. Once an hour at :47 (0.23.0): road closures and the
+# Germany/Portugal indexes (src/files-job.js; an hourly schedule may use 15 minutes of CPU, the 5-minute one 30 s).
+# The Worker tells them apart by event.cron, so "47 * * * *" must match FILES_CRON there.
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "47 * * * *"]
 
 # GitHub App "EVailability timer" (not secret: useless without the key, GH_APP_KEY, a Worker secret)
 [vars]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Planned road closures for EVailability -> data/closures.json (run by .github/workflows/closures.yml).
+"""Planned road closures for EVailability -> data/closures.json (since 28 Nov 2026 the fallback runner's builder, tools/occ-fallback.py; the Worker has a port: src/files-job.js).
 
 NL: NDW open data (DATEX II files on opendata.ndw.nu).  DE: Autobahn GmbH API (verkehr.autobahn.de).
 Skips unless the interval set on the admin page has passed (FORCE=true always runs).
@@ -11,7 +11,7 @@ import gzip, io, json, os, re, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
-WORKER = "https://ionity.remco-dv.workers.dev"
+WORKER = "https://evailability.remco-dv.workers.dev"
 NDW_INDEX = "https://opendata.ndw.nu/"
 AUTOBAHN = "https://verkehr.autobahn.de/o/autobahn"
 OUT = "data/closures.json"

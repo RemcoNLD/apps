@@ -234,6 +234,9 @@ EXACT = {
 "Copy coordinates": ("Coördinaten kopiëren", "Copiar coordenadas"),
 "Share…": ("Delen…", "Partilhar…"),
 "Route data copied": ("Routegegevens gekopieerd", "Dados do percurso copiados"),
+"No stored route for this plan": ("Geen bewaarde route voor deze planning", "Nenhum percurso guardado para este planeamento"),
+"then": ("daarna", "depois"),
+"exit": ("afrit", "saída"),
 "Tap when read": ("Tik als gelezen", "Toque depois de ler"),
 "Clear all errors": ("Alle fouten wissen", "Limpar todos os erros"),
 "Free": ("Vrij", "Livre"),
@@ -358,6 +361,7 @@ EXACT = {
 # Patterns for texts with numbers or names in them: (regex, Dutch, Portuguese). $1… are the groups;
 # {t:$1} means "translate group 1 as a text of its own".
 PATTERNS = [
+(r"^Route id (\w+) copied$", "Route-id $1 gekopieerd", "Id do percurso $1 copiado"),
 (r"^Full since (\d\d:\d\d); last reading (\d\d:\d\d)\.$", "Vol sinds $1; laatste meting $2.", "Cheio desde as $1; última leitura às $2."),
 (r"^Usually free again in about (\d+) min \(around (\d\d:\d\d)\)\.$", "Meestal over ongeveer $1 min weer vrij (rond $2).", "Costuma voltar a ter vagas dentro de cerca de $1 min (por volta das $2)."),
 (r"^Full for longer than usual \(usually (\d+) min\)\.$", "Langer vol dan gebruikelijk (meestal $1 min).", "Cheio há mais tempo do que o habitual (normalmente $1 min)."),

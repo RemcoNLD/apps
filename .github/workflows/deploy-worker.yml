@@ -2,7 +2,8 @@ name: Deploy EVailability Worker
 on:
   push:
     branches: [main]
-    paths: ["src/evailability-worker.js", "wrangler.toml"]
+    # 0.20.0: the pages are static assets of the Worker, so a change to them deploys too.
+    paths-ignore: ["tools/**", "README.md"]
   workflow_dispatch:
 jobs:
   deploy:

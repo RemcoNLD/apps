@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.53.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.58.1"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -233,6 +233,8 @@
   .bar button { background: none; border: 0; color: var(--muted); padding: 6px 0; font-weight: 600; }
   .bar .toggle {
     padding: 6px 12px; border-radius: 999px; border: 2px solid var(--muted); color: var(--muted); white-space: nowrap;
+    /* 0.54: on a narrow screen this one gives way first (its text shortens), not the brands pill */
+    flex: 0 1.6 auto; min-width: 5.5em; overflow: hidden; text-overflow: ellipsis;
   }
   .bar .toggle[aria-pressed="true"] { background: var(--free); border-color: var(--free); color: #fff; }
   /* Menu (☰): New route and Help */
@@ -246,8 +248,9 @@
   .bar .menu button { display: block; width: 100%; text-align: left; padding: 13px 18px; font-size: 1.1rem; color: var(--line); }
   .bar .menu button + button { border-top: 1px solid rgba(127,127,127,.2); }
   /* Status time, top right: "Status" over "now" / "3 min" (tap to update) */
-  .bar .age { flex-shrink: 0; padding: 0; text-align: right; line-height: 1.15; font-size: .85rem; color: var(--muted); min-width: 3.4em; }
-  .bar .age b { display: block; font-size: 1.05rem; color: var(--line); }
+  /* 0.54: a fixed width, so "mislukt" or "offline" doesn't squeeze the brands pill (its "+1" went missing) */
+  .bar .age { flex: 0 0 4.7em; width: 4.7em; padding: 0; text-align: right; line-height: 1.15; font-size: .85rem; color: var(--muted); overflow: hidden; }
+  .bar .age b { display: block; font-size: 1.05rem; color: var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bar .age.old b { color: var(--muted); }
   .bar .age.err b { color: var(--danger); }
   .bar .age.busy .spinner { width: 22px; height: 22px; display: inline-block; }
@@ -279,7 +282,7 @@
   }
   .list::-webkit-scrollbar { display: none; }
   /* Temporary: fingerprint of what's loaded (Help > Debug line) */
-  .debugline { margin: -6px 16px 4px; font: 600 .72rem/1.3 ui-monospace, Menlo, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .debugline { cursor: pointer; margin: -6px 16px 4px; font: 600 .72rem/1.3 ui-monospace, Menlo, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .debugline .bad { color: var(--danger); }
   .debugline .ok { color: var(--free); }
   /* The page never zooms or shifts sideways (taps, swipes and the intro carousel still work) */
@@ -473,7 +476,7 @@
   .locbar .place { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--line); font-weight: 600; }
   .locbar .warn { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--full); }
   .you .sub { font-size: 1rem; }
-  /* Turn by turn in your row (.88): arrow, countdown, road; next exit on the right */
+  /* Turn by turn in your row (.88): arrow, countdown, road (0.54: and a small line under it, see .turn-lines) */
   #drive .row.you { grid-template-columns: 48px 1fr auto; }
   .row.you .turn { margin-left: 12px; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
   .row.you .turn > * { flex-shrink: 0; }
@@ -493,7 +496,8 @@
   .row.you.pulse .turn-marker { background: transparent; mix-blend-mode: difference; }
   .row.you.pulse .turn-ico { color: #fff; }
   .row.you.pulse .turn .dist, .row.you.pulse .turn .turn-txt, .row.you.pulse .turn .turn-how,
-  .row.you.pulse .turn .exit-sign, .row.you.pulse .next-exit { color: #fff; mix-blend-mode: difference; }
+  .row.you.pulse .turn .exit-sign, .row.you.pulse .then, .row.you.pulse .then .dist, .row.you.pulse .then .turn-txt,
+  .row.you.pulse .then .turn-ico { color: #fff; mix-blend-mode: difference; }
   .row.you.pulse-right::before, .row.you.pulse-left::before {
     background: linear-gradient(90deg, #000 0 28%, #fff 44% 56%, #000 72% 100%); background-size: 260% 100%;
     animation: sweepRight 1.1s linear infinite;
@@ -519,8 +523,17 @@
   @keyframes fadeRowH { 0%, 40% { background-color: #000; } 50%, 90% { background-color: #fff; } 100% { background-color: #000; } }
   @keyframes holdWhite { to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .row.you.pulse::before { animation: none !important; background: #fff !important; } .row.you.pulse::after { display: none; } }
-  .next-exit { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; color: var(--muted); }
-  .next-exit .dist { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--line); }
+  /* 0.54: two lines in your row: the step (big) and, under it, the step after it or the next exit (small) */
+  .row.you .turn-lines { grid-column: 2 / 4; margin-left: 12px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+  .row.you .turn-lines .turn { margin-left: 0; line-height: 1.1; }
+  .row.you .then { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; font-size: .95rem; color: var(--muted); line-height: 1.2; }
+  .row.you .then > * { flex-shrink: 0; }
+  .row.you .then .then-w { font-weight: 600; }
+  .row.you .then .then-ico .turn-ico { width: 18px; height: 18px; display: block; color: var(--muted); }
+  .row.you .then .dist { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--line); }
+  .row.you .then .turn-txt { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--line); }
+  .row.you .then .rb, .row.you .then [class*=badge] { font-size: .8rem; }
+  .row.you .then .exit-sign { font-size: .8rem; }
   .exit-sign { display: inline-flex; align-items: center; gap: 4px; max-width: 8.5em; padding: 1px 6px; border-radius: 5px; border: 1.5px solid currentColor; font-size: .85rem; font-weight: 700; color: var(--muted); overflow: hidden; }
   .exit-sign > span { overflow: hidden; text-overflow: ellipsis; }
   .row.you .turn .exit-sign { color: var(--line); }
@@ -1834,6 +1847,9 @@ const I18N_TEXT = {
 "Copy coordinates": "Coördinaten kopiëren",
 "Share…": "Delen…",
 "Route data copied": "Routegegevens gekopieerd",
+"No stored route for this plan": "Geen bewaarde route voor deze planning",
+"then": "daarna",
+"exit": "afrit",
 "Tap when read": "Tik als gelezen",
 "Clear all errors": "Alle fouten wissen",
 "Free": "Vrij",
@@ -2144,6 +2160,9 @@ const I18N_TEXT = {
 "Copy coordinates": "Copiar coordenadas",
 "Share…": "Partilhar…",
 "Route data copied": "Dados do percurso copiados",
+"No stored route for this plan": "Nenhum percurso guardado para este planeamento",
+"then": "depois",
+"exit": "saída",
 "Tap when read": "Toque depois de ler",
 "Clear all errors": "Limpar todos os erros",
 "Free": "Livre",
@@ -2250,7 +2269,7 @@ const I18N_TEXT = {
 "Destination · 108 km": "Destino · 108 km"
 }
 };
-const I18N_PATTERNS = [["^Full since (\\d\\d:\\d\\d); last reading (\\d\\d:\\d\\d)\\.$", "Vol sinds $1; laatste meting $2.", "Cheio desde as $1; última leitura às $2."], ["^Usually free again in about (\\d+) min \\(around (\\d\\d:\\d\\d)\\)\\.$", "Meestal over ongeveer $1 min weer vrij (rond $2).", "Costuma voltar a ter vagas dentro de cerca de $1 min (por volta das $2)."], ["^Full for longer than usual \\(usually (\\d+) min\\)\\.$", "Langer vol dan gebruikelijk (meestal $1 min).", "Cheio há mais tempo do que o habitual (normalmente $1 min)."], ["^Last full at (\\d\\d:\\d\\d) for (\\d+) minutes\\.$", "Laatst vol om $1 gedurende $2 minuten.", "Esteve cheio pela última vez às $1 durante $2 minutos."], ["^Last full yesterday at (\\d\\d:\\d\\d) for (\\d+) minutes\\.$", "Gisteren laatst vol om $1 gedurende $2 minuten.", "Esteve cheio pela última vez ontem às $1 durante $2 minutos."], ["^Arrive (.+)$", "Aankomst $1", "Chegada $1"], ["^Planning a route to (.+)…$", "Route naar $1 plannen…", "A planear o percurso até $1…"], ["^Route to (.+) planned$", "Route naar $1 gepland", "Percurso até $1 planeado"], ["^Couldn’t plan a route: (.+)$", "Kon geen route plannen: $1", "Não foi possível planear o percurso: $1"], ["^Signed in as (.+)$", "Ingelogd als $1", "Sessão iniciada como $1"], ["^(\\d+) of (\\d+) free\\.$", "$1 van $2 vrij.", "$1 de $2 livres."], ["^(\\d+) of (\\d+) free$", "$1 van $2 vrij", "$1 de $2 livres"], ["^(\\d+) in use, (\\d+) out of order\\.$", "$1 in gebruik, $2 buiten gebruik.", "$1 em uso, $2 avariados."], ["^(\\d+) in use\\.$", "$1 in gebruik.", "$1 em uso."], ["^(\\d+) out of order\\.$", "$1 buiten gebruik.", "$1 avariados."], ["^(\\d+) in use$", "$1 in gebruik", "$1 em uso"], ["^(\\d+) out of order$", "$1 buiten gebruik", "$1 avariados"], ["^Last known, checked at (.+) \\((.+)\\)$", "Laatst bekend, gecontroleerd om $1 ({t:$2})", "Último estado conhecido, verificado às $1 ({t:$2})"], ["^Last change at the site: (.+) \\((.+)\\)$", "Laatste wijziging op de locatie: $1 ({t:$2})", "Última alteração no local: $1 ({t:$2})"], ["^(\\d+) min ago$", "$1 min geleden", "há $1 min"], ["^(\\d+) h (\\d+) min ago$", "$1 u $2 min geleden", "há $1 h $2 min"], ["^(\\d+) h ago$", "$1 u geleden", "há $1 h"], ["^All in use since (.+)$", "Alles bezet sinds $1", "Tudo ocupado desde $1"], ["^\\((.+)\\)$", "({t:$1})", "({t:$1})"], ["^, no change since (.+) \\((.+)\\)$", ", geen wijziging sinds $1 ({t:$2})", ", sem alterações desde $1 ({t:$2})"], ["^Last full at (.+) \\((.+)\\)\\.$", "Laatst vol om $1 ({t:$2}).", "Esteve cheio pela última vez às $1 ({t:$2})."], ["^Checked (\\d+) s ago · next update in (.+)$", "$1 s geleden gecontroleerd · volgende update over $2", "Verificado há $1 s · próxima atualização daqui a $2"], ["^Checked (.+) ago · next update in (.+)$", "$1 geleden gecontroleerd · volgende update over $2", "Verificado há $1 · próxima atualização daqui a $2"], ["^Updated less than a minute ago · next in (.+)$", "Minder dan een minuut geleden bijgewerkt · volgende over $1", "Atualizado há menos de um minuto · próxima daqui a $1"], ["^France checked (.+) ago · next update in (.+)$", "Frankrijk {t:$1} geleden gecontroleerd · volgende update over $2", "França verificada há {t:$1} · próxima atualização daqui a $2"], ["^France paused after an error · next update in (.+)$", "Frankrijk gepauzeerd na een fout · volgende update over $1", "França em pausa após um erro · próxima atualização daqui a $1"], ["^France couldn’t be updated; paused for (\\d+) min$", "Frankrijk kon niet worden bijgewerkt; $1 min gepauzeerd", "Não foi possível atualizar a França; em pausa durante $1 min"], ["^Belgium: switching from (.+) to this site$", "België: van $1 naar deze locatie", "Bélgica: a passar de $1 para este local"], ["^Belgium: still checking (.+) · one site at a time$", "België: nog bezig met $1 · één locatie tegelijk", "Bélgica: ainda a verificar $1 · um local de cada vez"], ["^Belgium: checking (\\d+) stalls? · about (.+)$", "België: $1 laadpunt(en) controleren · ongeveer $2", "Bélgica: a verificar $1 posto(s) · cerca de $2"], ["^(\\d+) fast stalls · tap to check$", "$1 snellaadpunten · tik om te controleren", "$1 postos rápidos · toque para verificar"], ["^(\\d+) of (\\d+) stalls without live status$", "$1 van $2 laadpunten zonder live status", "$1 de $2 postos sem estado em direto"], ["^(\\d+) not checked$", "$1 niet gecontroleerd", "$1 não verificados"], ["^(\\d+) without live status$", "$1 zonder live status", "$1 sem estado em direto"], ["^(\\d+)(st|nd|rd|th) exit$", "$1e afslag", "$1.ª saída"], ["^(\\d+) min$", "$1 min", "$1 min"], ["^(\\d+) min old · tap to retry$", "$1 min oud · tik om opnieuw te proberen", "$1 min de idade · toque para tentar novamente"], ["^(.+) km off route$", "$1 km van de route", "$1 km fora do percurso"], ["^Trial: (\\d+) days? and (\\d+) routes? left · live status in the Netherlands only$", "Proef: nog $1 dag(en) en $2 route(s) · live status alleen in Nederland", "Experiência: faltam $1 dia(s) e $2 percurso(s) · estado em direto só nos Países Baixos"], ["^· (\\d+) days? · (\\d+) routes? left$", "· nog $1 dag(en) · $2 route(s)", "· faltam $1 dia(s) · $2 percurso(s)"], ["^· (\\d+) days? and (\\d+) routes? left$", "· nog $1 dag(en) en $2 route(s)", "· faltam $1 dia(s) e $2 percurso(s)"], ["^Live status in the Netherlands · full access via the start screen$", "Live status in Nederland · volledige toegang via het startscherm", "Estado em direto nos Países Baixos · acesso completo no ecrã inicial"], ["^Thanks for trying EVailability! You can extend it once by (\\d+) days? and (\\d+) routes, or ask for a full key\\.$", "Bedankt voor het proberen van EVailability! Je kunt de proefperiode één keer verlengen met $1 dag en $2 routes, of een volledige sleutel aanvragen.", "Obrigado por experimentar o EVailability! Pode prolongá-lo uma vez por $1 dia e $2 percursos, ou pedir uma chave completa."], ["^(.+) Your request for full access is waiting; this app opens again by itself once it’s approved\\.$", "{t:$1} Je aanvraag voor volledige toegang staat open; de app opent vanzelf weer zodra die is goedgekeurd.", "{t:$1} O seu pedido de acesso completo está pendente; a app volta a abrir sozinha quando for aprovado."], ["^(.+) Ask the person who gave it to you for a new one\\.$", "{t:$1} Vraag degene die hem je gaf om een nieuwe.", "{t:$1} Peça uma nova a quem lha deu."], ["^Couldn’t compare routes \\((.+)\\)\\. Planned the fastest\\.$", "Routes vergelijken mislukt ({t:$1}). De snelste is gepland.", "Não foi possível comparar percursos ({t:$1}). Foi planeado o mais rápido."], ["^Couldn’t replan: (.+)$", "Opnieuw plannen mislukt: {t:$1}", "Não foi possível voltar a planear: {t:$1}"], ["^Couldn’t reroute: (.+)$", "Nieuwe route mislukt: {t:$1}", "Não foi possível recalcular: {t:$1}"], ["^New route around (.+)\\.$", "Nieuwe route om {t:$1} heen.", "Novo percurso a contornar {t:$1}."], ["^Planning a route around (.+)…$", "Route om {t:$1} heen plannen…", "A planear um percurso a contornar {t:$1}…"], ["^No way around (.+) found\\. The route still goes through\\.$", "Geen weg om {t:$1} heen gevonden. De route gaat er nog doorheen.", "Não foi encontrada alternativa a {t:$1}. O percurso continua a passar por lá."], ["^Couldn’t plan a route around (.+)\\. Try again in a moment\\.$", "Kon geen route om {t:$1} heen plannen. Probeer het zo opnieuw.", "Não foi possível planear um percurso a contornar {t:$1}. Tente daqui a pouco."], ["^this closure$", "deze afsluiting", "este corte"], ["^these closures$", "deze afsluitingen", "estes cortes"], ["^the closure$", "de afsluiting", "o corte"], ["^(\\d+) closures$", "$1 afsluitingen", "$1 cortes"], ["^(.+) closed$", "$1 afgesloten", "$1 cortada"], ["^until (.+)$", "tot $1", "até $1"], ["^from (.+) to (.+)$", "van $1 tot $2", "de $1 até $2"], ["^Add (\\d+) and replan$", "$1 toevoegen en opnieuw plannen", "Adicionar $1 e voltar a planear"], ["^No more easy-to-reach chargers\\. (\\d+) that needs? a longer detour (?:is|are) hidden\\.$", "Geen makkelijk bereikbare laders meer. $1 met langer omrijden verborgen.", "Não há mais carregadores de fácil acesso. $1 com desvio maior ocultos."], ["^(\\d+) Ionity sites? along the way$", "$1 Ionity-locatie(s) onderweg", "$1 local(is) Ionity pelo caminho"], ["^Via (.+) \\(your via point\\)$", "Via $1 (jouw viapunt)", "Por $1 (o seu ponto intermédio)"], ["^The route service \\(openrouteservice\\) isn’t answering properly right now \\((\\d+)\\)\\. It’s usually back within a few minutes; try again then\\.$", "De routeservice (openrouteservice) reageert nu niet goed ($1). Meestal werkt het binnen een paar minuten weer; probeer het dan opnieuw.", "O serviço de rotas (openrouteservice) não está a responder bem neste momento ($1). Normalmente volta dentro de alguns minutos; tente nessa altura."], ["^Probably not live: no change at the site for (\\d+) h\\. Last reported (\\d+) of (\\d+) free$", "Waarschijnlijk niet live: $1 u geen wijziging op de locatie. Laatst gemeld $2 van $3 vrij", "Provavelmente não está em direto: sem alterações no local há $1 h. Último registo: $2 de $3 livres"], ["^The source last reported (\\d+) of (\\d+) free, but nothing has changed at the site since (.+) \\((.+)\\)\\. The real state is unknown\\.$", "De bron meldde laatst $1 van $2 vrij, maar er is sinds $3 ({t:$4}) niets veranderd op de locatie. De werkelijke stand is onbekend.", "A fonte registou por último $1 de $2 livres, mas nada mudou no local desde $3 ({t:$4}). O estado real é desconhecido."], ["^(.+)\\. Tap to update$", "$1. Tik om bij te werken", "$1. Toque para atualizar"], ["^Beyond an exit, on the (left|right)$", "Na een afrit, aan de {t:$1}", "Depois de uma saída, à {t:$1}"], ["^left$", "linkerkant", "esquerda"], ["^right$", "rechterkant", "direita"], ["^\\+(\\d+) min detour(.*)$", "+$1 min omrijden$2", "+$1 min de desvio$2"], ["^(\\d+) minutes extra to get there and back$", "$1 minuten extra heen en terug", "$1 minutos extra para ir e voltar"], ["^Detours: (.+)$", "Omrijden: $1", "Desvios: $1"], ["^(\\d+) of (\\d+)$", "$1 van $2", "$1 de $2"]];
+const I18N_PATTERNS = [["^Route id (\\w+) copied$", "Route-id $1 gekopieerd", "Id do percurso $1 copiado"], ["^Full since (\\d\\d:\\d\\d); last reading (\\d\\d:\\d\\d)\\.$", "Vol sinds $1; laatste meting $2.", "Cheio desde as $1; última leitura às $2."], ["^Usually free again in about (\\d+) min \\(around (\\d\\d:\\d\\d)\\)\\.$", "Meestal over ongeveer $1 min weer vrij (rond $2).", "Costuma voltar a ter vagas dentro de cerca de $1 min (por volta das $2)."], ["^Full for longer than usual \\(usually (\\d+) min\\)\\.$", "Langer vol dan gebruikelijk (meestal $1 min).", "Cheio há mais tempo do que o habitual (normalmente $1 min)."], ["^Last full at (\\d\\d:\\d\\d) for (\\d+) minutes\\.$", "Laatst vol om $1 gedurende $2 minuten.", "Esteve cheio pela última vez às $1 durante $2 minutos."], ["^Last full yesterday at (\\d\\d:\\d\\d) for (\\d+) minutes\\.$", "Gisteren laatst vol om $1 gedurende $2 minuten.", "Esteve cheio pela última vez ontem às $1 durante $2 minutos."], ["^Arrive (.+)$", "Aankomst $1", "Chegada $1"], ["^Planning a route to (.+)…$", "Route naar $1 plannen…", "A planear o percurso até $1…"], ["^Route to (.+) planned$", "Route naar $1 gepland", "Percurso até $1 planeado"], ["^Couldn’t plan a route: (.+)$", "Kon geen route plannen: $1", "Não foi possível planear o percurso: $1"], ["^Signed in as (.+)$", "Ingelogd als $1", "Sessão iniciada como $1"], ["^(\\d+) of (\\d+) free\\.$", "$1 van $2 vrij.", "$1 de $2 livres."], ["^(\\d+) of (\\d+) free$", "$1 van $2 vrij", "$1 de $2 livres"], ["^(\\d+) in use, (\\d+) out of order\\.$", "$1 in gebruik, $2 buiten gebruik.", "$1 em uso, $2 avariados."], ["^(\\d+) in use\\.$", "$1 in gebruik.", "$1 em uso."], ["^(\\d+) out of order\\.$", "$1 buiten gebruik.", "$1 avariados."], ["^(\\d+) in use$", "$1 in gebruik", "$1 em uso"], ["^(\\d+) out of order$", "$1 buiten gebruik", "$1 avariados"], ["^Last known, checked at (.+) \\((.+)\\)$", "Laatst bekend, gecontroleerd om $1 ({t:$2})", "Último estado conhecido, verificado às $1 ({t:$2})"], ["^Last change at the site: (.+) \\((.+)\\)$", "Laatste wijziging op de locatie: $1 ({t:$2})", "Última alteração no local: $1 ({t:$2})"], ["^(\\d+) min ago$", "$1 min geleden", "há $1 min"], ["^(\\d+) h (\\d+) min ago$", "$1 u $2 min geleden", "há $1 h $2 min"], ["^(\\d+) h ago$", "$1 u geleden", "há $1 h"], ["^All in use since (.+)$", "Alles bezet sinds $1", "Tudo ocupado desde $1"], ["^\\((.+)\\)$", "({t:$1})", "({t:$1})"], ["^, no change since (.+) \\((.+)\\)$", ", geen wijziging sinds $1 ({t:$2})", ", sem alterações desde $1 ({t:$2})"], ["^Last full at (.+) \\((.+)\\)\\.$", "Laatst vol om $1 ({t:$2}).", "Esteve cheio pela última vez às $1 ({t:$2})."], ["^Checked (\\d+) s ago · next update in (.+)$", "$1 s geleden gecontroleerd · volgende update over $2", "Verificado há $1 s · próxima atualização daqui a $2"], ["^Checked (.+) ago · next update in (.+)$", "$1 geleden gecontroleerd · volgende update over $2", "Verificado há $1 · próxima atualização daqui a $2"], ["^Updated less than a minute ago · next in (.+)$", "Minder dan een minuut geleden bijgewerkt · volgende over $1", "Atualizado há menos de um minuto · próxima daqui a $1"], ["^France checked (.+) ago · next update in (.+)$", "Frankrijk {t:$1} geleden gecontroleerd · volgende update over $2", "França verificada há {t:$1} · próxima atualização daqui a $2"], ["^France paused after an error · next update in (.+)$", "Frankrijk gepauzeerd na een fout · volgende update over $1", "França em pausa após um erro · próxima atualização daqui a $1"], ["^France couldn’t be updated; paused for (\\d+) min$", "Frankrijk kon niet worden bijgewerkt; $1 min gepauzeerd", "Não foi possível atualizar a França; em pausa durante $1 min"], ["^Belgium: switching from (.+) to this site$", "België: van $1 naar deze locatie", "Bélgica: a passar de $1 para este local"], ["^Belgium: still checking (.+) · one site at a time$", "België: nog bezig met $1 · één locatie tegelijk", "Bélgica: ainda a verificar $1 · um local de cada vez"], ["^Belgium: checking (\\d+) stalls? · about (.+)$", "België: $1 laadpunt(en) controleren · ongeveer $2", "Bélgica: a verificar $1 posto(s) · cerca de $2"], ["^(\\d+) fast stalls · tap to check$", "$1 snellaadpunten · tik om te controleren", "$1 postos rápidos · toque para verificar"], ["^(\\d+) of (\\d+) stalls without live status$", "$1 van $2 laadpunten zonder live status", "$1 de $2 postos sem estado em direto"], ["^(\\d+) not checked$", "$1 niet gecontroleerd", "$1 não verificados"], ["^(\\d+) without live status$", "$1 zonder live status", "$1 sem estado em direto"], ["^(\\d+)(st|nd|rd|th) exit$", "$1e afslag", "$1.ª saída"], ["^(\\d+) min$", "$1 min", "$1 min"], ["^(\\d+) min old · tap to retry$", "$1 min oud · tik om opnieuw te proberen", "$1 min de idade · toque para tentar novamente"], ["^(.+) km off route$", "$1 km van de route", "$1 km fora do percurso"], ["^Trial: (\\d+) days? and (\\d+) routes? left · live status in the Netherlands only$", "Proef: nog $1 dag(en) en $2 route(s) · live status alleen in Nederland", "Experiência: faltam $1 dia(s) e $2 percurso(s) · estado em direto só nos Países Baixos"], ["^· (\\d+) days? · (\\d+) routes? left$", "· nog $1 dag(en) · $2 route(s)", "· faltam $1 dia(s) · $2 percurso(s)"], ["^· (\\d+) days? and (\\d+) routes? left$", "· nog $1 dag(en) en $2 route(s)", "· faltam $1 dia(s) e $2 percurso(s)"], ["^Live status in the Netherlands · full access via the start screen$", "Live status in Nederland · volledige toegang via het startscherm", "Estado em direto nos Países Baixos · acesso completo no ecrã inicial"], ["^Thanks for trying EVailability! You can extend it once by (\\d+) days? and (\\d+) routes, or ask for a full key\\.$", "Bedankt voor het proberen van EVailability! Je kunt de proefperiode één keer verlengen met $1 dag en $2 routes, of een volledige sleutel aanvragen.", "Obrigado por experimentar o EVailability! Pode prolongá-lo uma vez por $1 dia e $2 percursos, ou pedir uma chave completa."], ["^(.+) Your request for full access is waiting; this app opens again by itself once it’s approved\\.$", "{t:$1} Je aanvraag voor volledige toegang staat open; de app opent vanzelf weer zodra die is goedgekeurd.", "{t:$1} O seu pedido de acesso completo está pendente; a app volta a abrir sozinha quando for aprovado."], ["^(.+) Ask the person who gave it to you for a new one\\.$", "{t:$1} Vraag degene die hem je gaf om een nieuwe.", "{t:$1} Peça uma nova a quem lha deu."], ["^Couldn’t compare routes \\((.+)\\)\\. Planned the fastest\\.$", "Routes vergelijken mislukt ({t:$1}). De snelste is gepland.", "Não foi possível comparar percursos ({t:$1}). Foi planeado o mais rápido."], ["^Couldn’t replan: (.+)$", "Opnieuw plannen mislukt: {t:$1}", "Não foi possível voltar a planear: {t:$1}"], ["^Couldn’t reroute: (.+)$", "Nieuwe route mislukt: {t:$1}", "Não foi possível recalcular: {t:$1}"], ["^New route around (.+)\\.$", "Nieuwe route om {t:$1} heen.", "Novo percurso a contornar {t:$1}."], ["^Planning a route around (.+)…$", "Route om {t:$1} heen plannen…", "A planear um percurso a contornar {t:$1}…"], ["^No way around (.+) found\\. The route still goes through\\.$", "Geen weg om {t:$1} heen gevonden. De route gaat er nog doorheen.", "Não foi encontrada alternativa a {t:$1}. O percurso continua a passar por lá."], ["^Couldn’t plan a route around (.+)\\. Try again in a moment\\.$", "Kon geen route om {t:$1} heen plannen. Probeer het zo opnieuw.", "Não foi possível planear um percurso a contornar {t:$1}. Tente daqui a pouco."], ["^this closure$", "deze afsluiting", "este corte"], ["^these closures$", "deze afsluitingen", "estes cortes"], ["^the closure$", "de afsluiting", "o corte"], ["^(\\d+) closures$", "$1 afsluitingen", "$1 cortes"], ["^(.+) closed$", "$1 afgesloten", "$1 cortada"], ["^until (.+)$", "tot $1", "até $1"], ["^from (.+) to (.+)$", "van $1 tot $2", "de $1 até $2"], ["^Add (\\d+) and replan$", "$1 toevoegen en opnieuw plannen", "Adicionar $1 e voltar a planear"], ["^No more easy-to-reach chargers\\. (\\d+) that needs? a longer detour (?:is|are) hidden\\.$", "Geen makkelijk bereikbare laders meer. $1 met langer omrijden verborgen.", "Não há mais carregadores de fácil acesso. $1 com desvio maior ocultos."], ["^(\\d+) Ionity sites? along the way$", "$1 Ionity-locatie(s) onderweg", "$1 local(is) Ionity pelo caminho"], ["^Via (.+) \\(your via point\\)$", "Via $1 (jouw viapunt)", "Por $1 (o seu ponto intermédio)"], ["^The route service \\(openrouteservice\\) isn’t answering properly right now \\((\\d+)\\)\\. It’s usually back within a few minutes; try again then\\.$", "De routeservice (openrouteservice) reageert nu niet goed ($1). Meestal werkt het binnen een paar minuten weer; probeer het dan opnieuw.", "O serviço de rotas (openrouteservice) não está a responder bem neste momento ($1). Normalmente volta dentro de alguns minutos; tente nessa altura."], ["^Probably not live: no change at the site for (\\d+) h\\. Last reported (\\d+) of (\\d+) free$", "Waarschijnlijk niet live: $1 u geen wijziging op de locatie. Laatst gemeld $2 van $3 vrij", "Provavelmente não está em direto: sem alterações no local há $1 h. Último registo: $2 de $3 livres"], ["^The source last reported (\\d+) of (\\d+) free, but nothing has changed at the site since (.+) \\((.+)\\)\\. The real state is unknown\\.$", "De bron meldde laatst $1 van $2 vrij, maar er is sinds $3 ({t:$4}) niets veranderd op de locatie. De werkelijke stand is onbekend.", "A fonte registou por último $1 de $2 livres, mas nada mudou no local desde $3 ({t:$4}). O estado real é desconhecido."], ["^(.+)\\. Tap to update$", "$1. Tik om bij te werken", "$1. Toque para atualizar"], ["^Beyond an exit, on the (left|right)$", "Na een afrit, aan de {t:$1}", "Depois de uma saída, à {t:$1}"], ["^left$", "linkerkant", "esquerda"], ["^right$", "rechterkant", "direita"], ["^\\+(\\d+) min detour(.*)$", "+$1 min omrijden$2", "+$1 min de desvio$2"], ["^(\\d+) minutes extra to get there and back$", "$1 minuten extra heen en terug", "$1 minutos extra para ir e voltar"], ["^Detours: (.+)$", "Omrijden: $1", "Desvios: $1"], ["^(\\d+) of (\\d+)$", "$1 van $2", "$1 de $2"]];
 // Help manual and intro texts in Dutch and Portuguese (pt-PT). Same structure as the English ones;
 // the ${…} bits (rings, marks, settings) are filled in the same way.
 const HELP_I18N = {
@@ -2261,7 +2280,7 @@ const HELP_I18N = {
   <ul>
     <li><b>Naar</b>: een plaats of adres. <b>Van</b> leeg laten betekent: waar je nu bent. Het <b>×</b> maakt een veld leeg.</li>
     <li>Tik op een veld voor de laatste tien <b>plaatsen die je gebruikte</b>; typ om ze te filteren. Het × ernaast vergeet er een.</li>
-    <li><b>+</b> naast Naar voegt een <b>viapunt</b> toe (maximaal twee), bijvoorbeeld via Luxemburg in plaats van Brussel. Het scherm leest van onder naar boven, zoals je rit: een nieuw viapunt komt direct onder Naar, dus voer ze in de volgorde in waarin je ze passeert. Een <b>plaats</b> als viapunt wordt gepasseerd over de hoofdweg die er het dichtst bij ligt; naar een <b>straatadres</b> wordt precies gereden. Het × op een viapunt haalt het weg.</li>
+    <li><b>+</b> naast Naar voegt een <b>viapunt</b> toe (maximaal twee), bijvoorbeeld via Luxemburg in plaats van Brussel. Het scherm leest van onder naar boven, zoals je rit: een nieuw viapunt komt direct onder Naar, dus voer ze in de volgorde in waarin je ze passeert. Een <b>plaats</b> als viapunt wordt gepasseerd, niet ingereden: loopt je weg er toch langs, dan telt dat, ook na een nieuwe route; anders gaat de route erlangs over de hoofdweg die er het dichtst bij ligt. Naar een <b>straatadres</b> wordt precies gereden. Het × op een viapunt haalt het weg.</li>
     <li>Zonder viapunt krijg je <b>routes om uit te kiezen</b>, met hun hoofdwegen en de steden onderweg.</li>
     <li><b>Laders</b>: de merken om naar te zoeken, en het laadvermogen dat je wilt (zie Laadvermogen). Tik op de merkenregel voor de lijst: eerst merken die in meerdere landen zitten, dan merken die vooral in één land zitten, onder de vlag van dat land. <b>Alle</b> of <b>Geen</b> naast een groep kiest de hele groep.</li>
     <li><b>Rit simuleren</b>: rijdt de route voor je, versneld, om de app thuis uit te proberen.</li>
@@ -2271,7 +2290,7 @@ const HELP_I18N = {
   <p>Je bestemming staat bovenaan, jij onderaan, en de laders daartussen in de volgorde waarin je ze tegenkomt. Elke rij toont de afstand en rijtijd tot de lader zelf (na een afrit of aan de overkant inclusief het stuk erheen en het keren) en het maximale vermogen (<span class="kw">${BOLT}</span>).</p>
   <p>Ook de hoofdwegen tot je bestemming staan op de lijn, in de stijl van de borden in dat land, elk met hoe ver vooruit hij begint en hoe lang hij is (↕). Bovenaan staan de weg waarop je rijdt en de volgende twee. Liever minder rijen? Tik op een wegrij, of zet in de merkenknop (linksboven) <b>Hoofdwegen op de lijn</b> op <b>Alleen wisselingen</b>: dan staat er alleen een wegnummer waar de weg verandert. Tik op een wegnummer op de lijn om de rijen terug te halen.</p>
   <p>Het <b>☰ menu</b> linksboven bevat Route wijzigen en Help. Rechtsboven staat hoe oud de <b>status van de laders</b> is; tik erop om bij te werken.</p>
-  <p>Jouw eigen rij toont de <b>volgende afslag</b>: een grote pijl, de aftellende afstand en de weg die je op gaat. Bij een rotonde zie je welke afslag je neemt. In de laatste 500 m pulseert de rij in de richting van je afslag. Op een snelweg telt rechts de <b>volgende afrit</b> aan jouw kant af. Een aanwijzing blijft staan tot je hem voorbij bent.</p>
+  <p>Jouw eigen rij toont de <b>volgende afslag</b>: een grote pijl, de aftellende afstand en de weg die je op gaat. Bij een rotonde zie je welke afslag je neemt. In de laatste 500 m pulseert de rij in de richting van je afslag. Een kleinere regel eronder toont de afslag daarna als die snel komt, of op een snelweg de <b>volgende afrit</b> aan jouw kant. Een tussenpunt staat er als blauwe stip met zijn naam. Een aanwijzing blijft staan tot je hem voorbij bent.</p>
   <p>Ben je <b>aangekomen</b>, dan toont de lijst de laders binnen 15 km van je bestemming, de dichtstbijzijnde onderaan. Tik op <b>Ga</b> (of houd een lader ingedrukt en kies Route hierheen plannen) om erheen te rijden.</p>
   <p>De onderste regel toont een kompas, de tijd van je laatste locatie-update, en de weg waarop je rijdt met de eerstvolgende afrit of plaats (bijvoorbeeld A17 Zevenbergen), of op kleinere wegen de plaats en straat.</p>
 
@@ -2347,7 +2366,7 @@ const HELP_I18N = {
   <ul>
     <li><b>Para</b>: uma localidade ou morada. <b>De</b> vazio significa onde está agora. O <b>×</b> limpa um campo.</li>
     <li>Toque num campo para ver os últimos dez <b>locais que usou</b>; escreva para os filtrar. O × ao lado de um esquece-o.</li>
-    <li><b>+</b> ao lado de Para adiciona um <b>ponto intermédio</b> (até dois), por exemplo pelo Luxemburgo em vez de Bruxelas. O ecrã lê-se de baixo para cima, como a sua viagem: um novo ponto intermédio fica logo abaixo de Para, por isso introduza-os pela ordem em que vai passar por eles. Uma <b>localidade</b> como ponto intermédio é passada pela estrada principal mais próxima; a uma <b>morada</b> vai-se exatamente. O × num ponto intermédio remove-o.</li>
+    <li><b>+</b> ao lado de Para adiciona um <b>ponto intermédio</b> (até dois), por exemplo pelo Luxemburgo em vez de Bruxelas. O ecrã lê-se de baixo para cima, como a sua viagem: um novo ponto intermédio fica logo abaixo de Para, por isso introduza-os pela ordem em que vai passar por eles. Uma <b>localidade</b> como ponto intermédio é passada, sem entrar nela: se o caminho já passa junto à localidade, isso conta, também depois de um novo percurso; caso contrário o percurso passa pela estrada principal mais próxima. A uma <b>morada</b> vai-se exatamente. O × num ponto intermédio remove-o.</li>
     <li>Sem ponto intermédio, recebe <b>percursos à escolha</b>, com as estradas principais e as cidades pelo caminho.</li>
     <li><b>Carregadores</b>: as marcas a procurar e a potência de carregamento que pretende (ver Potência de carregamento). Toque na linha das marcas para ver a lista: primeiro as marcas presentes em vários países, depois as que estão sobretudo num país, sob a bandeira desse país. <b>Todas</b> ou <b>Nenhuma</b> ao lado de um grupo escolhe o grupo inteiro.</li>
     <li><b>Simular a viagem</b>: faz o percurso por si, acelerado, para experimentar a app em casa.</li>
@@ -2357,7 +2376,7 @@ const HELP_I18N = {
   <p>O seu destino está em cima, você em baixo, e os carregadores pelo meio, pela ordem em que os encontra. Cada linha mostra a distância e o tempo de condução até ao próprio carregador (depois de uma saída ou do outro lado da estrada, incluindo o caminho até lá e a inversão de marcha) e a potência máxima (<span class="kw">${BOLT}</span>).</p>
   <p>As estradas principais até ao destino também estão na linha, com o estilo da sinalização de cada país, cada uma com a que distância começa e quanto mede (↕). Em cima aparece a estrada em que está e as duas seguintes. Prefere menos linhas? Toque numa linha de estrada, ou no botão das marcas (canto superior esquerdo) defina <b>Estradas principais na linha</b> como <b>Só mudanças</b>: o número da estrada só aparece onde a estrada muda. Toque num número de estrada na linha para voltar a mostrar as linhas.</p>
   <p>O <b>menu ☰</b> no canto superior esquerdo tem Alterar percurso e Ajuda. No canto superior direito vê a idade do <b>estado dos carregadores</b>; toque para atualizar.</p>
-  <p>A sua própria linha mostra a <b>próxima manobra</b>: uma seta grande, a distância a diminuir e a estrada para onde vira. Numa rotunda vê qual a saída a tomar. Nos últimos 500 m a linha pulsa no sentido da manobra. Numa autoestrada, a <b>próxima saída</b> do seu lado conta para trás à direita. Uma indicação fica até a ter passado.</p>
+  <p>A sua própria linha mostra a <b>próxima manobra</b>: uma seta grande, a distância a diminuir e a estrada para onde vira. Numa rotunda vê qual a saída a tomar. Nos últimos 500 m a linha pulsa no sentido da manobra. Uma linha mais pequena por baixo mostra a manobra seguinte quando vem logo a seguir, ou numa autoestrada a <b>próxima saída</b> do seu lado. Um ponto intermédio aparece como um ponto azul com o seu nome. Uma indicação fica até a ter passado.</p>
   <p>Quando <b>chega ao destino</b>, a lista mostra os carregadores a menos de 15 km do destino, o mais próximo em baixo. Toque em <b>Ir</b> (ou mantenha premido um carregador e escolha Planear percurso até aqui) para ir até lá.</p>
   <p>A linha de baixo mostra uma bússola, a hora da última atualização de localização e a estrada em que está com a saída ou localidade seguinte (por exemplo A17 Zevenbergen), ou em estradas menores a localidade e a rua.</p>
 
@@ -2536,7 +2555,7 @@ function setLang(l) {
 // Copies from before .121 look for the text below to see an update; it makes them reload once into
 // this code. Leave it as is: APP_VERSION = "2026-11-16.121"
 const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || "?";
-const WORKER = "https://ionity.remco-dv.workers.dev"; // the Worker keeps its old name until its secrets are moved
+const WORKER = /\.workers\.dev$/.test(location.hostname) ? location.origin : "https://evailability.remco-dv.workers.dev"; // 28 Nov 2026: the Worker serves this page itself (Worker 0.20.0, renamed from "ionity")
 
 // The app used to be called "Ionity route" and stored its settings under "ionity-route-…".
 // Same website, so they're still here: move them to the new names once (access code, route, brands…).
@@ -2721,7 +2740,8 @@ const DEVICE_ID = (() => {
     return d;
   } catch (_) { return ""; }
 })();
-const withDevice = (path) => DEVICE_ID ? `${path}${path.includes("?") ? "&" : "?"}d=${DEVICE_ID}` : path;
+// 0.54: the app version goes along too, so the Worker's error log (Workers Logs, D1 err_log) says which app asked.
+const withDevice = (path) => `${path}${path.includes("?") ? "&" : "?"}${DEVICE_ID ? `d=${DEVICE_ID}&` : ""}v=${encodeURIComponent(APP_VERSION)}`;
 const ACCESS_NAME_KEY = "evailability-access-name"; // the key's label, shown in Help
 const TRIAL_KEY = "evailability-trial"; // {until, routesLeft} for a trial key (from /me)
 const accessToken = () => { try { return localStorage.getItem(ACCESS_KEY) || ""; } catch (_) { return ""; } };
@@ -2770,18 +2790,29 @@ const whenVisible = () => (document.hidden ? new Promise((r) => {
   const go = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", go); r(); } };
   document.addEventListener("visibilitychange", go);
 }) : Promise.resolve());
+const RETRY_5XX = /^\/(status|be-status|detours|places|motorways|ndw-sites|extra-sites|occupancy|nearby|where|me)\b/;
 async function apiNow(path, body, timeoutMs, retry = true) {
   const headers = { "X-Access": accessToken() };
   const opts = body
     ? { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) }
     : { headers };
-  let res, woke = 0;
+  let res, woke = 0, again5xx = false;
   for (let attempt = 0; ; attempt++) {
     // With a timeout, a request that hangs (network switch, app in the background) is given up.
     const ctl = timeoutMs ? new AbortController() : null;
     const timer = ctl && setTimeout(() => ctl.abort(), timeoutMs);
     const startedAt = Date.now();
-    try { res = await fetch(WORKER + withDevice(path), ctl ? { ...opts, signal: ctl.signal } : opts); setOffline(false); break; }
+    try {
+      res = await fetch(WORKER + withDevice(path), ctl ? { ...opts, signal: ctl.signal } : opts); setOffline(false);
+      // 0.54: a server error on a call that only reads (29 Nov 10:55: one /status answered 500) is asked once
+      // more after 1.5 s before the driver sees "failed".
+      if (res.status >= 500 && res.status !== 501 && retry && !again5xx && RETRY_5XX.test(path)) {
+        again5xx = true; attempt--;
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      break;
+    }
     catch (e) {
       // Cut off by the background, or failed in the first seconds after coming back: not offline (yet).
       const wake = document.hidden || appHiddenAt >= startedAt || Date.now() - appShownAt < WAKE_GRACE_MS;
@@ -2811,7 +2842,9 @@ async function apiNow(path, body, timeoutMs, retry = true) {
   } else if (res.ok && !$("lock").hidden && accessToken() && (!$("lvKey").hidden || !$("trialEnd").hidden)) {
     hideLock(); // switched back on, or the trial was made full (not while the welcome or a form is open)
   }
-  if (!res.ok) throw new Error(data.error || `The server answered ${res.status}`);
+  // 0.54: a server error carries the request's ray (Worker 0.24): shown with the message, so a screenshot of the error
+  // leads to the Worker's log line (Workers Logs) and its row on the usage page (Status → Worker errors).
+  if (!res.ok) throw new Error(`${data.error || `The server answered ${res.status}`}${res.status >= 500 && data.ray ? ` (ray ${String(data.ray).split("-")[0]})` : ""}`);
   return data;
 }
 
@@ -3343,7 +3376,8 @@ function rememberPlaces(places) {
   const same = (a, b) => a.label === b.label || (Math.abs(a.lat - b.lat) < 1e-4 && Math.abs(a.lon - b.lon) < 1e-4);
   for (const p of places.filter((x) => x && x.label && !x.auto && Number.isFinite(x.lat)).reverse()) {
     // Keep the place as it was found (a town keeps its centre and exact: false, so as a via it is snapped again).
-    list = [{ label: p.label, lat: p.lat, lon: p.lon, exact: p.exact }, ...list.filter((r) => !same(r, p))];
+    const town = p.exact === false && Number.isFinite(p.cLat); // a via that was put on the route: its centre
+    list = [{ label: p.label, lat: town ? p.cLat : p.lat, lon: town ? p.cLon : p.lon, exact: p.exact, ...(p.r ? { r: p.r } : {}) }, ...list.filter((r) => !same(r, p))];
   }
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX))); } catch (_) {}
 }
@@ -3481,11 +3515,22 @@ function currentPosition() {
 async function plan(fromLonLat, brands = state.planBrands || state.brands) {
   const body = { from: fromLonLat, to: [state.to.lon, state.to.lat], brands };
   if (state.vias?.length) {
-    body.via = state.vias.map((v) => [v.lon, v.lat]);
-    // A town (not a street address) is passed on the main road nearest to it, not through its centre.
-    body.viaSnap = state.vias.map((v) => v.exact === false && !v.snapped);
+    // A town (not a street address) is passed, not driven through. 0.58 (Worker 0.28): its centre goes along on
+    // every plan, also a reroute, so the Worker can put it on the route from where you are now (Remco 1 Dec: from
+    // Bunnik the A12 passes Zeist, but the point snapped once in Zeist kept sending him back over the A27/A28).
+    // A via snapped by an older version (no centre kept) is sent as it is.
+    const town = (v) => v.exact === false && (Number.isFinite(v.cLat) || !v.snapped);
+    body.via = state.vias.map((v) => (town(v) && Number.isFinite(v.cLat) ? [v.cLon, v.cLat] : [v.lon, v.lat]));
+    body.viaSnap = state.vias.map(town);
+    body.viaR = state.vias.map((v) => (town(v) && Number.isFinite(v.r) ? v.r : null));
   }
-  if (debugOn()) body.debug = true; // the Worker keeps the whole routing result under an id (debug line)
+  if (debugOn()) { // the Worker keeps the whole routing result under an id (debug line)
+    body.debug = true;
+    // 0.54: names for the usage page's list of stored routes (Worker 0.24 keeps them with the route).
+    body.fromLabel = state.from?.label ? shortPlace(state.from.label) || state.from.label : "";
+    body.toLabel = shortPlace(state.to?.label) || state.to?.label || "";
+    if (state.vias?.length) body.viaLabels = state.vias.map((v) => (v.auto ? "route option" : shortPlace(v.label) || v.label || ""));
+  }
   if (state.avoid?.length) {
     body.avoid = state.avoid.map((a) => a.ring); // closures you chose to avoid
     // A point before and after each: on routes over ~100 km the Worker plans around them that way.
@@ -3496,9 +3541,11 @@ async function plan(fromLonLat, brands = state.planBrands || state.brands) {
   // Keep the points as the Worker used them, so rerouting doesn't snap (or drive into town) again.
   if (Array.isArray(data.vias) && state.vias?.length === data.vias.length) {
     state.vias = state.vias.map((v, i) => body.viaSnap?.[i]
-      ? { ...v, lon: data.vias[i][0], lat: data.vias[i][1], snapped: true } : v);
+      ? { ...v, cLon: body.via[i][0], cLat: body.via[i][1], lon: data.vias[i][0], lat: data.vias[i][1], snapped: true, pass: !!data.viaPass?.[i] } : v);
   }
   state.route = data.route;
+  // The route's own via list (0.54): names the via steps also after a via is reached (state.vias shifts).
+  state.route.viaList = (state.vias || []).map((v, i) => ({ km: data.route.viaKms?.[i] ?? null, name: shortPlace(v.label) || v.label || "", auto: !!v.auto }));
   state.stations = data.stations;
   state.planBrands = data.brands || ["ionity"];
   setPaid(!!data.paid);
@@ -3544,6 +3591,7 @@ async function refreshDebugInfo(force = false) {
   try { latestApp = (await (await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" })).text()).match(/name="app-version" content="([^"]+)"/)?.[1] || null; } catch (_) { latestApp = null; }
   renderDebug();
 }
+const MAP_TRIES = 4, MAP_RETRY_MS = [20000, 60000, 120000]; // map lookup per route (0.58)
 function renderDebug() {
   const el = $("debugLine");
   if (!el) return;
@@ -3566,7 +3614,7 @@ function renderDebug() {
   const rl = r?.roads || [];
   const summary = `${rl.length}:${rl.find((x) => x.toKm > state.user.km)?.ref || "-"}`;
   const roads = !r ? "" : r.mapRoads ? `<span class="ok">Rm</span>${summary}` : mapBusy ? `R…${summary}`
-    : r.mapTries >= 3 ? `<span class="bad">Rx</span>${summary}` : `Rr${r.mapTries || ""}${summary}`;
+    : r.mapTries >= MAP_TRIES ? `<span class="bad">Rx</span>${summary}` : `Rr${r.mapTries || ""}${summary}`;
   const pAt = state.route?.plannedAt || state.plannedAt;
   const planned = pAt ? ` P${hm(pAt)}` : "";
   const rid = r?.debugId ? ` #${r.debugId}` : r ? " #-" : "";
@@ -3577,6 +3625,12 @@ function renderDebug() {
   el.innerHTML = `${app} ${w} ${roads}${planned}${rid}${vp}`;
 }
 $("debugToggle").checked = debugOn();
+// 0.54: the debug line is cut off on a phone (#zxxfu…), so a tap copies the route's full id.
+$("debugLine").addEventListener("click", async () => {
+  const id = state.route?.debugId;
+  if (!id) { toast("No stored route for this plan", 2500); return; }
+  toast((await copyText(id)) ? `Route id ${id} copied` : "Couldn’t copy", 3000);
+});
 // Who this key is and whether it may debug: at start, when Help opens and every 10 minutes.
 async function refreshMe() {
   if (!accessToken()) return;
@@ -3726,9 +3780,11 @@ async function matchRoads(route, run) {
       }
     }
   } catch (e) {
-    // Try again in 2 minutes (3 tries per route); meanwhile the routing service's list stays.
+    // Try again (meanwhile the routing service's list stays, so no exit numbers). 0.58: after 20 s, 1 min, 2 min
+    // (until 0.57 2 min apart, 3 tries): on 1 Dec 08:17-08:25 a reroute near Nieuwegein drove without the map's
+    // exits for 8 minutes (debug line Rr2) while the map servers were busy.
     route.mapTries = (route.mapTries || 0) + 1;
-    if (route.mapTries < 3) setTimeout(() => { if (state.route === route && !route.mapRoads) roadsFromMap(); }, 120000);
+    if (route.mapTries < MAP_TRIES) setTimeout(() => { if (state.route === route && !route.mapRoads) roadsFromMap(); }, MAP_RETRY_MS[route.mapTries - 1] || 120000);
     else reportError(`Road numbers from the map: ${e.message}. Using the route's own.`);
     return;
   }
@@ -3877,6 +3933,8 @@ function roundaboutIcon(angle, exitNo) {
 }
 function turnIcon(t) {
   const svg = (inner) => `<svg class="turn-ico" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+  // A via point (0.54): the white dot with the blue ring of the timeline, not the destination's flag.
+  if (t.via) return svg(`<circle cx="12" cy="12" r="7.2" fill="#fff" stroke="#2f63b8" stroke-width="4"/>`);
   if (t.type === 10) return svg(`<path d="M7 21V4" ${SVG_LINE}/><path d="M7 4h11l-3 4 3 4H7" fill="currentColor"/>`); // arrive: flag
   if (t.type === 9) return svg(`<path d="M16 22V10a5 5 0 0 0-10 0v6" ${SVG_LINE}/>${arrowHead(6, 19, 180)}`); // U-turn
   if (t.round) return roundaboutIcon(t.angle, t.exitNo);
@@ -3894,7 +3952,35 @@ const refIn = (name) => normRef(((name || "").match(/\b[ABNE] ?\d{1,3}[a-z]?\b/)
 // roundabout the routing service calls "keep left") and the road before; older ones don't.
 function turnAt(i) {
   const t = state.route.turns[i];
-  return { km: t[0], type: t[1], name: t[2] || "", exitNo: t[3] || 0, angle: t[4] ?? null, round: t[1] === 7 || (t[5] || "").includes("r"), prev: t[6] || "", i };
+  return { km: t[0], type: t[1], name: t[2] || "", exitNo: t[3] || 0, angle: t[4] ?? null, round: t[1] === 7 || (t[5] || "").includes("r"), prev: t[6] || "", i,
+    via: isViaStep(t) ? viaOfStep(t[0]) || { name: "", auto: false } : null };
+}
+// A step at a via point (0.54). The routing service ends every leg with "arrive" (type 10), also at a via
+// point; only the last one is the destination. Until 0.53 the app showed the via's arrive step as the
+// flag with the destination's name (29 Nov, Nieuwegein). Flag "v" from Worker 0.24 on; older routes: an
+// arrive step that isn't at the end of the route.
+function isViaStep(t) {
+  if (!t || t[1] !== 10) return false;
+  if ((t[5] || "").includes("v")) return true;
+  const end = state.route?.km?.[state.route.km.length - 1] ?? state.route?.distanceKm;
+  return Number.isFinite(end) && end - t[0] > 0.05;
+}
+// The via a step belongs to: the route's own list (kept when a via is reached), else the vias still ahead.
+function viaOfStep(k) {
+  const list = state.route?.viaList || (state.vias || []).map((v, i) => ({ km: viaKmsNow()[i], name: shortPlace(v.label) || v.label || "", auto: !!v.auto }));
+  let best = null;
+  for (const v of list) if (Number.isFinite(v.km) && Math.abs(v.km - k) < 0.4 && (!best || Math.abs(v.km - k) < Math.abs(best.km - k))) best = v;
+  return best;
+}
+// A step's angle for "passed by turning" (0.54). Routes from Worker 0.23 and older measured it 150 m past
+// the step, so in town it could hold the next turn too, with the wrong sign or none (29 Nov: a right turn
+// at −29, the last turn null). A left/right turn is at least 45° its own way, else ±90 (sharp ±135,
+// slight ±30); a keep or straight step keeps what it has.
+function stepAngle(type, angle) {
+  const want = { 0: -90, 1: 90, 2: -135, 3: 135, 4: -30, 5: 30 }[type];
+  if (want == null) return angle;
+  const min = type === 4 || type === 5 ? 15 : 45;
+  return angle == null || Math.sign(angle) !== Math.sign(want) || Math.abs(angle) < min ? want : angle;
 }
 // Steps that need no instruction: going straight on, leaving a roundabout (its entry already said
 // which exit), and on a motorway a "keep left/right" where you simply stay on the same road
@@ -3937,6 +4023,10 @@ function motorwayLeftRaw(t) {
   if (!parts.length) return leftBySteps(t);
   // On the motorway just before the step (not a road you're only about to join from a ramp).
   const before = parts.find((p) => p.fromKm <= t.km - 0.2 && p.toKm >= t.km - 0.8);
+  // 0.58: no road known around the step at all (the routing service's own list drops motorway stretches under
+  // 3 km, and the map lookup had failed): the steps decide. Route #2d56u9 (1 Dec 08:17) started on the A12 0.47 km
+  // before the exit to Papendorp; the exit wasn't shown and the row said "600 m Papendorpseweg", the fork after it.
+  if (!before && !parts.some((p) => p.fromKm <= t.km + 0.5 && p.toKm >= t.km - 1.5)) return leftBySteps(t);
   if (!before || !/^A/i.test(before.ref || "")) return null;
   const after = roadAtIn(parts, Math.max(t.km + 1, before.toKm + 0.3));
   if (after && after.ref === before.ref) return null;
@@ -3950,8 +4040,15 @@ function motorwayLeftRaw(t) {
 function slipFrom(t) {
   const turns = state.route?.turns || [];
   for (let i = t.i - 1; i >= 0 && t.km - turns[i][0] <= 3; i--) {
+    // Not back past a via point (0.54): on a route to a via just off a motorway and back, the timeline has one
+    // stretch of A12 for both ways, and the turn back onto the A12 read as still on the exit's slip road ("0 m").
+    if (isViaStep(turns[i])) break;
     const r = motorwayLeftRaw(turnAt(i));
     if (!r) continue;
+    // 0.58: that step went onto another motorway (a knooppunt, e.g. "keep right onto A27" from the A12): no slip
+    // road after it. Without the map the timeline doesn't know the short A27 stretch, so the check below missed it.
+    const onto = refIn(turns[i][2]);
+    if (onto && /^A/i.test(onto) && onto !== r) return null;
     // Already on the next motorway (a knooppunt): that's not a slip road any more.
     const cur = turnParts().find((p) => p.fromKm <= t.km - 0.2 && p.toKm >= t.km);
     return cur && /^A/i.test(cur.ref || "") && cur.ref !== r ? null : r;
@@ -3987,6 +4084,7 @@ function exitTarget(t, left) {
   return x?.[2] ? { text: x[2] } : null;
 }
 function turnShown(t) {
+  if (t.via) return !t.via.auto; // a picked route option's hidden via: nothing to say there
   if ((t.type === 6 || [4, 5, 12, 13].includes(t.type)) && leavesMotorway(t)) return true;
   if (t.type === 6 || t.type === 8 || t.type === 11) return false;
   if (t.round || t.type === 9 || t.type === 10) return true;
@@ -4009,39 +4107,91 @@ function turnShown(t) {
 //    on the route;
 //  - turning: for a real turn (30°+, not a roundabout) your heading has turned at least 60% of the
 //    step's angle the same way, compared with your heading on the way in, within 80 m of the point.
+//    0.54: the way in is 10–150 m before the step but after the previous one (in town the previous turn
+//    is often nearer than 30 m), else the route's own direction there; the angle as stepAngle() makes it;
+//  - 0.54, on the road after it: within 30 m of the route's first 50 m after the step, at least 15 m
+//    along it, heading within 35° of it (Remco 29 Nov: "Hij bepaalt niet vaak genoeg of er een verandering
+//    van richting is terwijl er echt een haakse hoek was"). Heading from the phone, or from two fixes at
+//    least 5 m apart when the phone gives none (iOS at low speed).
+// Passing a via point's step marks that via reached.
 // Kept per route (not saved: after a reload the safety net of nextTurn() decides).
 const turnTrack = new WeakMap();
+// Where a roundabout step leaves the roundabout (0.58). Until 0.57 the next step's km, but "continue" steps
+// aren't in route.turns, so after a roundabout that was often the next junction, up to 500 m on (Remco 1 Dec,
+// De Rede in Houten: "Pas als je er heel ver voorbij bent wordt de volgende aanwijzing getoond"). In order:
+// the exit the Worker sends (0.28: turns[i][7]); the next street-name step (route.stepNames has every step,
+// so also the "continue" that starts at the exit); else at most ROUND_GUESS_KM past the entry.
+const ROUND_GUESS_KM = 0.15;
+function roundExitKm(i) {
+  const turns = state.route?.turns || [], t = turns[i];
+  if (!t) return 0;
+  const tk = t[0], nextK = turns.slice(i + 1).find((x) => x[0] > tk + 0.005)?.[0] ?? Infinity;
+  if (Number.isFinite(t[7]) && t[7] >= tk) return Math.min(t[7], tk + 0.5);
+  const n = (state.route.stepNames || []).find(([k]) => k > tk + 0.005);
+  if (n && n[0] <= tk + 0.5) return Math.min(n[0], nextK);
+  return Math.min(nextK, tk + ROUND_GUESS_KM);
+}
 function turnTrackOf() {
   const r = state.route;
   if (!r) return null;
-  if (!turnTrack.has(r)) turnTrack.set(r, { passed: new Set(), rec: new Map() });
+  if (!turnTrack.has(r)) turnTrack.set(r, { passed: new Set(), rec: new Map(), fixes: [] });
   return turnTrack.get(r);
 }
 const turnPassed = (i) => !!turnTrackOf()?.passed.has(i);
 const signedDiff = (a, b) => ((a - b + 540) % 360) - 180;
-function trackTurnPassing(lonlat, acc) {
+const AFTER_NEAR_KM = 0.03, AFTER_ALONG_KM = 0.015, AFTER_LEN_KM = 0.05, AFTER_DEG = 35;
+// Your heading for passing: the phone's while moving, else from the last fix at least 5 m back.
+function shortHeading(tt, lonlat, heading, speed) {
+  if (heading != null && Number.isFinite(heading) && heading >= 0 && (speed == null || speed > 1.5)) return heading;
+  for (let j = tt.fixes.length - 2; j >= 0; j--) if (distM(tt.fixes[j], lonlat) >= 5) return bearing(tt.fixes[j], lonlat);
+  return null;
+}
+// 0.54: fixes up to ±80 m count for the heading rules (iOS often reports 50-65 m between buildings, which
+// until 0.53 switched passing off there and left only the 150 m safety net); moving away needs ±50 m.
+const PASS_ACC_M = 80, AWAY_ACC_M = 50;
+function trackTurnPassing(lonlat, acc, gpsHeading = null, speed = null) {
   const tt = turnTrackOf(), turns = state.route?.turns;
-  if (!tt || !turns?.length || (acc != null && acc > 50)) return;
+  if (!tt || !turns?.length || (acc != null && acc > PASS_ACC_M)) return;
+  const sharp = acc == null || acc <= AWAY_ACC_M;
+  tt.fixes.push(lonlat);
+  if (tt.fixes.length > 12) tt.fixes.shift();
   const k = state.user.km, h = state.heading;
+  const hs = shortHeading(tt, lonlat, gpsHeading, speed);
   for (let i = 0; i < turns.length; i++) {
     const tk = turns[i][0];
     if (tk > k + 0.2) break;
     if (tk < k - 0.6 || tt.passed.has(i)) continue;
+    if (turns[i][1] === 11) continue;
     const round = turns[i][1] === 7 || (turns[i][5] || "").includes("r");
-    const atKm = round ? Math.min(turns[i + 1]?.[0] ?? tk, tk + 0.5) : tk;
+    const nextK = turns[i + 1]?.[0] ?? tk;
+    const atKm = round ? roundExitKm(i) : tk;
     const d = haversine(lonlat, pointAtKm(atKm));
     let rec = tt.rec.get(i);
     if (!rec) { rec = { minD: Infinity, h0: null }; tt.rec.set(i, rec); }
-    // Your heading on the way in: 30–150 m before the step.
-    if (h != null && tk - k > 0.03 && tk - k < 0.15) rec.h0 = h;
-    if (d < rec.minD) rec.minD = d;
-    let passed = rec.minD < 0.05 && d > rec.minD + 0.015 && k >= atKm - 0.03;
-    const angle = turns[i][4];
-    if (!passed && !round && rec.h0 != null && h != null && angle != null && Math.abs(angle) >= 30 && d < 0.08) {
-      const turned = signedDiff(h, rec.h0);
+    // Your heading on the way in: 10–150 m before the step, after the previous one.
+    const prevK = i > 0 ? turns[i - 1][0] : -Infinity;
+    if (h != null && tk - k > 0.01 && tk - k < 0.15 && k > prevK + 0.01) rec.h0 = h;
+    if (sharp && d < rec.minD) rec.minD = d;
+    let passed = sharp && rec.minD < 0.05 && d > rec.minD + 0.015 && k >= atKm - 0.03;
+    const angle = stepAngle(turns[i][1], turns[i][4]);
+    if (!passed && !round && h != null && angle != null && Math.abs(angle) >= 30 && d < 0.08) {
+      const h0 = rec.h0 ?? bearing(pointAtKm(Math.max(0, tk - 0.03)), pointAtKm(tk));
+      const turned = signedDiff(h, h0);
       passed = Math.sign(turned) === Math.sign(angle) && Math.abs(turned) >= Math.min(60, Math.abs(angle) * 0.6);
     }
-    if (passed) { tt.passed.add(i); tt.rec.delete(i); }
+    if (!passed && hs != null) {
+      const endK = Math.min(atKm + AFTER_LEN_KM, Math.max(nextK, atKm + 0.02), state.route.km[state.route.km.length - 1]);
+      if (endK - atKm > 0.01) {
+        const A = pointAtKm(atKm), B = pointAtKm(endK);
+        const r = seg(xy(lonlat, lonlat[1]), xy(A, lonlat[1]), xy(B, lonlat[1]));
+        const along = r.t * haversine(A, B);
+        passed = r.d < AFTER_NEAR_KM && along >= AFTER_ALONG_KM && angleDiff(hs, bearing(A, B)) <= AFTER_DEG;
+      }
+    }
+    if (passed) {
+      tt.passed.add(i); tt.rec.delete(i);
+      if (isViaStep(turns[i])) { const vk = viaKmsNow()[0]; if (Number.isFinite(vk) && Math.abs(vk - tk) < 0.4) viaReached("step", Math.min(k, tk)); }
+    }
   }
 }
 function nextTurn() {
@@ -4056,7 +4206,7 @@ function nextTurn() {
     const tk = turns[i][0];
     if (turnPassed(i)) continue;
     const round = turns[i][1] === 7 || (turns[i][5] || "").includes("r");
-    const cap = round ? Math.min(tk + 0.5, (turns[i + 1]?.[0] ?? tk) + 0.03) : tk + 0.15;
+    const cap = round ? roundExitKm(i) + 0.03 : tk + 0.15;
     if (cap <= k) continue;
     const t = turnAt(i);
     // An exit the routing service calls "straight on": shown as keep right (exits are on the right in NL/DE).
@@ -4073,6 +4223,7 @@ function routeStreetAt(k) {
 }
 // What the turn leads onto: the numbered road there (as on the timeline), else the step's street name.
 function turnTarget(t) {
+  if (t.via) return `<span class="turn-txt">${esc(t.via.name || t.prev || T("Via"))}</span>`;
   if (t.type === 10) return `<span class="turn-txt">${esc(shortPlace(state.to?.label) || "Destination")}</span>`;
   const left = motorwayLeft(t) || slipFrom(t); // on the slip road too: never the motorway you left
   if (left) {
@@ -4080,6 +4231,13 @@ function turnTarget(t) {
     if (x?.road) return roadPartBadge(withOverride(x.road));
     if (x?.ref) return roadBadge(x.ref, countryAt(t.km, t.km + 1));
     return x?.text ? `<span class="turn-txt">${esc(x.text)}</span>` : "";
+  }
+  // 0.58: a step onto another motorway names it (knooppunt Rijnsweerd, #2d56u9: "keep right onto A28" from the
+  // A27 showed N412, the road 0.4 km on, because the A28 stretch is too short for the timeline).
+  const own = refIn(t.name), before = refIn(t.prev);
+  if (own && /^A/i.test(own) && before && /^A/i.test(before) && own !== before) {
+    const p = turnParts().find((x) => x.ref === own && x.fromKm <= t.km + 1 && x.toKm >= t.km);
+    return p ? roadPartBadge(withOverride(p)) : roadBadge(own, countryAt(t.km, t.km));
   }
   const road = roadAtIn(turnParts(), t.km + 0.4);
   if (road && road.fromKm >= t.km - 1.5 && road.fromKm <= t.km + 1.5) return roadPartBadge(withOverride(road));
@@ -4096,12 +4254,13 @@ function roundaboutText(t) {
   const what = t.exitNo ? "" : t.angle != null && Math.abs(t.angle) < 30 ? "straight on" : "";
   return what ? `<span class="turn-how">${what}</span>` : "";
 }
+// The next numbered exit, only while you're on a motorway (0.54: also on an N road before, 12 km ahead).
+const isMotorwayRef = (ref) => /^[AE] ?\d/i.test(ref || "");
 function nextExit(turnKm) {
   const exits = state.route?.exits;
   const u = state.user;
-  const uu = state.user;
-  const onMotorway = uu.at != null && uu.offKm <= ON_ROUTE_KM && (uu.acc == null || uu.acc <= 100) && roadAtIn(turnParts(), uu.km);
-  if (!exits?.length || !onMotorway) return null;
+  const here = u.at != null && u.offKm <= ON_ROUTE_KM && (u.acc == null || u.acc <= 100) ? roadAtIn(turnParts(), u.km) : null;
+  if (!exits?.length || !here || !isMotorwayRef(withOverride(here)?.ref)) return null;
   const x = exits.find(([km, ref]) => km > u.km + 0.03 && ref); // numbered exits only (not knooppunten)
   if (!x || x[0] - u.km > 30) return null;
   if (turnKm != null && Math.abs(turnKm - x[0]) < 1.2) return { ...x, isTurn: true };
@@ -4114,27 +4273,57 @@ function exitSign(ref, name) {
 let turnPulse = "", turnFast = false;
 const LEFT_TYPES = [0, 2, 4, 9, 12], RIGHT_TYPES = [1, 3, 5, 13];
 function turnDir(t) {
+  if (t.via) return "straight";
   if (t.round) return t.angle == null || Math.abs(t.angle) < 25 ? "straight" : t.angle > 0 ? "right" : "left";
   return LEFT_TYPES.includes(t.type) ? "left" : RIGHT_TYPES.includes(t.type) ? "right" : "straight";
 }
+// The shown step after t (0.54, for the small line).
+function followingTurn(t) {
+  const turns = state.route?.turns || [];
+  for (let j = t.i + 1; j < turns.length; j++) {
+    const n = turnAt(j);
+    if (turnShown(n)) return { ...n, type: n.type === 6 ? 13 : n.type };
+  }
+  return null;
+}
+// The exit number goes with a step that leaves the motorway at that exit, not with a knooppunt (0.54:
+// "17" showed with "A12" at Lunetten, and 10:10 Rijnsweerd should read just "A28").
+function stepExit(t) {
+  if (t.type === 10 || t.type === 9 || t.via) return null;
+  const left = motorwayLeft(t);
+  if (!left) return null;
+  const x = exitTarget(t, left);
+  if (isMotorwayRef(x?.road ? withOverride(x.road).ref : x?.ref)) return null;
+  const tx = exitAt(t.km);
+  return tx?.[1] ? tx : null;
+}
+// Your row (0.54, Remco 29 Nov: "grote en kleine regel voor navolgende instructie"): a big line with the
+// step (icon, distance, the exit number when this step takes it, where it leads; never cut, only a long
+// street name shortens) and, when there's something to say, a small line under it: "then" with the step
+// after it when that follows within 1 km, otherwise on a motorway the next exit you pass. Before, the next
+// exit sat in a box on the right, also on N roads, and covered the target.
+const THEN_WITHIN_KM = 1;
 function turnRow() {
   turnPulse = ""; turnFast = false;
   if (state.arrived && state.arrivalDone) return `<span class="marker me" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M20 3 36 36 20 28 4 36Z"/></svg></span><div class="name">Arrived</div>`;
   const u = state.user;
   const t = u.at != null && u.offKm <= ON_ROUTE_KM ? nextTurn() : null;
   if (!t) return `<span class="marker me" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M20 3 36 36 20 28 4 36Z"/></svg></span><div class="name">You</div>`;
-  const ex = nextExit(t.km);
-  // Turning at an exit: its number goes with the turn ("↗ 1.2 km 12 N11"), also when other exits
-  // come first (0.46; before, only when it was the very next exit).
-  const tx = t.type !== 10 && t.type !== 9 ? exitAt(t.km) : null;
-  const atExit = tx && (ex?.isTurn || leavesMotorway(t)) ? `<span class="exit-sign"><b>${esc(tx[1])}</b></span>` : "";
-  const right = ex && !ex.isTurn
-    ? `<div class="next-exit">${exitSign(ex.ref, ex.name)}<span class="dist">${fmtDist(ex.km - u.km)}</span></div>` : "";
+  const tx = stepExit(t);
+  const atExit = tx ? `<span class="exit-sign"><b>${esc(tx[1])}</b></span>` : "";
+  let small = "";
+  const f = t.type === 10 && !t.via ? null : followingTurn(t);
+  if (f && f.km - t.km <= THEN_WITHIN_KM) {
+    small = `<div class="then"><span class="then-w">then</span><span class="then-ico" aria-hidden="true">${turnIcon(f)}</span><span class="dist">${fmtDist(f.km - t.km)}</span>${turnTarget(f)}</div>`;
+  } else {
+    const ex = nextExit(t.km);
+    if (ex && !ex.isTurn) small = `<div class="then"><span class="then-w">exit</span>${exitSign(ex.ref, ex.name)}<span class="dist">${fmtDist(ex.km - u.km)}</span></div>`;
+  }
   // The last 500 m: the turn and its distance pulse white and black, so they stand out.
   const soon = t.km - u.km < 0.5 ? " soon" : "";
   if (soon) { turnPulse = turnDir(t); turnFast = t.km - u.km < 0.05; }
   // The next turn takes the place of your arrow, big, at the end of the road line.
-  return `<span class="turn-marker${soon}" aria-hidden="true">${turnIcon(t)}</span><div class="turn${soon}"><span class="dist">${fmtDist(t.km - u.km)}</span>${roundaboutText(t)}${atExit}${turnTarget(t)}</div>${right}`;
+  return `<span class="turn-marker${soon}" aria-hidden="true">${turnIcon(t)}</span><div class="turn-lines"><div class="turn${soon}"><span class="dist">${fmtDist(t.km - u.km)}</span>${roundaboutText(t)}${atExit}${turnTarget(t)}</div>${small}</div>`;
 }
 
 // Second source of chargers in the Netherlands (NDW), for sites Open Charge Map doesn't have
@@ -4486,20 +4675,63 @@ function seg(p, a, b) {
   return { t, d: Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy)) };
 }
 
-// Where you are along the route. Prefers the part of the route ahead of your last position,
-// so a road that passes close to itself doesn't make you jump back.
-function project(lonlat) {
+// Where you are along the route (0.54; before, the nearest point anywhere from 2 km behind your last
+// position onwards, accepted up to 1 km away). A route that comes back past the same streets (to a via
+// point and back, or a round trip that ends where it starts) broke that: on 29 Nov one fix sat nearer to
+// the return leg than to the thinned outbound one, km jumped 5 km ahead, the via disappeared and turn by
+// turn showed the return leg's steps. Now:
+//  - only a window around your last position counts: from 300 m behind it to as far as you can have
+//    driven since (speed × time × 1.5 + 500 m, at least 1 km), and never back before a via you reached;
+//  - a part of the route that runs the other way (more than 90° from your heading, when moving) only
+//    counts when nothing that runs your way is about as near (within 30 m);
+//  - of the parts about as near (15 m), the one nearest to where you should be by now wins (on the street
+//    of a via, where both legs are a few metres apart);
+//  - a fix that fits nowhere in the window gives a large distance, which counts towards "left the route"
+//    (a reroute), instead of a jump.
+// Without a last position (just planned, rerouted or reloaded): the whole route, the earliest of the parts
+// about as near (50 m) as the nearest, so a round trip starts at its start and not at its end.
+const PROJ_BACK_KM = 0.3, PROJ_AHEAD_MIN_KM = 1, PROJ_HEADING_DEG = 90, PROJ_TIE_KM = 0.015, PROJ_WRONGWAY_KM = 0.03, PROJ_FRESH_TIE_KM = 0.05;
+function project(lonlat, heading = null, speed = null) {
   const { coords, km, min } = state.route;
+  const u = state.user || {};
   const p = xy(lonlat, lonlat[1]);
-  let best = null, bestAhead = null;
+  const now = Date.now();
+  const fresh = u.at == null || !Number.isFinite(u.km) || now - u.at > 120000;
+  const dt = fresh ? 0 : Math.max(0, (now - u.at) / 1000);
+  let v = speed != null && Number.isFinite(speed) && speed >= 0 ? speed : null;
+  if (v == null && !fresh && u.lonlat && dt >= 0.5) v = distM(u.lonlat, lonlat) / dt;
+  v = Math.min(v ?? 15, 60);
+  const floorKm = Number.isFinite(state.route.viaDoneKm) ? state.route.viaDoneKm - 0.05 : -Infinity;
+  const lo = fresh ? floorKm : Math.max(u.km - PROJ_BACK_KM, floorKm);
+  const hi = fresh ? Infinity : u.km + Math.max(PROJ_AHEAD_MIN_KM, (v * dt * 1.5) / 1000 + 0.5);
+  const expect = fresh ? null : u.km + (v * dt) / 1000;
+  const useHeading = heading != null && Number.isFinite(heading) && heading >= 0 && (speed == null || speed > 2.8);
+  const cands = [];
   for (let i = 0; i < coords.length - 1; i++) {
-    const r = seg(p, xy(coords[i], lonlat[1]), xy(coords[i + 1], lonlat[1]));
+    if (km[i + 1] < lo || km[i] > hi) continue;
+    const a = coords[i], b = coords[i + 1];
+    const r = seg(p, xy(a, lonlat[1]), xy(b, lonlat[1]));
     const along = km[i] + r.t * (km[i + 1] - km[i]);
-    const cand = { d: r.d, km: along, min: min[i] + r.t * (min[i + 1] - min[i]) };
-    if (!best || cand.d < best.d) best = cand;
-    if (along >= state.user.km - 2 && (!bestAhead || cand.d < bestAhead.d)) bestAhead = cand;
+    if (along < lo - 1e-9 || along > hi + 1e-9) continue;
+    const way = !useHeading || km[i + 1] - km[i] < 0.003 || angleDiff(bearing(a, b), heading) <= PROJ_HEADING_DEG;
+    cands.push({ d: r.d, km: along, min: min[i] + r.t * (min[i + 1] - min[i]), way });
   }
-  return bestAhead && bestAhead.d < 1 ? bestAhead : best;
+  if (!cands.length) {
+    // Nothing in the window (the route ends behind you, or a broken route): the nearest point anywhere.
+    let best = null;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const r = seg(p, xy(coords[i], lonlat[1]), xy(coords[i + 1], lonlat[1]));
+      if (!best || r.d < best.d) best = { d: r.d, km: km[i] + r.t * (km[i + 1] - km[i]), min: min[i] + r.t * (min[i + 1] - min[i]) };
+    }
+    return best;
+  }
+  const nearest = (list) => list.reduce((x, c) => (!x || c.d < x.d ? c : x), null);
+  const any = nearest(cands), ok = nearest(cands.filter((c) => c.way));
+  const pool = ok && ok.d <= any.d + PROJ_WRONGWAY_KM ? cands.filter((c) => c.way) : cands;
+  const best = nearest(pool);
+  const close = pool.filter((c) => c.d <= best.d + (fresh ? PROJ_FRESH_TIE_KM : PROJ_TIE_KM));
+  if (fresh) return close.reduce((x, c) => (c.km < x.km ? c : x));
+  return close.reduce((x, c) => (Math.abs(c.km - expect) < Math.abs(x.km - expect) ? c : x));
 }
 
 function minAtKm(k) {
@@ -4544,7 +4776,13 @@ function pointAtKm(k) {
 // Which side of the road a station is on, seen in your driving direction.
 // Only for stations close to the route (service areas); further away it's a detour either way.
 const SIDE_WITHIN_KM = 0.5;
-const SIDE_V = 2;
+// Only this close to the route line does "the other side" mean "turn around" (0.55): there the charger
+// sits by the other carriageway (where the routing service may even have snapped it). Further out it is
+// usually behind an exit you can take from both directions (Fastned Ravensewetering, ~200 m from the
+// A12 at exit 18; Ionity Dietmannsried, 4 km from the motorway), and the detour lookup (real road time
+// there and back to the route) already holds any turning around: then only the detour decides.
+const SIDE_CLOSE_KM = 0.08;
+const SIDE_V = 3;
 function sideOf(s) {
   if (s.near) { s._exitSide = null; return null; } // around the destination (0.48): no side of the road
   if (s._sideV === SIDE_V) return s._side; // older saved routes recalculate
@@ -4555,6 +4793,7 @@ function sideOf(s) {
     const r = seg(p, xy(coords[i], ref), xy(coords[i + 1], ref));
     if (r.d < best.d) best = { d: r.d, i };
   }
+  s._sideD = best.d;
   let side = null;
   s._exitSide = null;
   if (best.d > 0.015) { // right on the line: can't tell
@@ -4823,31 +5062,69 @@ function locationLine() {
   return parts.join("");
 }
 
+// ---- Via points (0.54). The route's own list of them (route.viaList, kept with the route so a dropped via
+// still names its step), which of them are still ahead (state.vias, state.route.viaKms, shifted when
+// one is reached) and the furthest km reached at a via (route.viaDoneKm: the km along the route never
+// goes back before it).
+const VIA_REACHED_KM = 0.075;
+function viaKmsNow() { return state.route?.viaKms || (state.route?.viaKm != null ? [state.route.viaKm] : []); }
+function viaReached(why, atKm) {
+  const r = state.route, kms = viaKmsNow();
+  if (!state.vias?.length || !r) return;
+  ensureViaList();
+  const k = kms[0];
+  state.vias.shift();
+  r.viaKms = kms.slice(1);
+  r.viaKm = r.viaKms[0] ?? null;
+  // From here the km along the route doesn't go back before where you were when you reached it.
+  const floor = Math.min(Number.isFinite(k) ? k : Infinity, Number.isFinite(atKm) ? atKm : Infinity);
+  if (Number.isFinite(floor)) r.viaDoneKm = Math.max(r.viaDoneKm ?? -Infinity, floor);
+  state.viaReached = false;
+  save();
+}
+// Routes planned before 0.54 have no viaList: make it from the vias still ahead, before one is dropped.
+function ensureViaList() {
+  const r = state.route;
+  if (!r || r.viaList) return;
+  const kms = viaKmsNow();
+  r.viaList = (state.vias || []).map((v, i) => ({ km: kms[i] ?? null, name: shortPlace(v.label) || v.label || "", auto: !!v.auto }));
+}
+// A town via (0.58) is also reached in the town itself: within TOWN_IN_KM of its centre (at most its size).
+const TOWN_IN_KM = 2;
+function checkViaReached(lonlat, pr) {
+  for (let n = 0; n < 3 && state.vias?.length; n++) {
+    const v = state.vias[0], k = viaKmsNow()[0];
+    const inTown = v?.exact === false && Number.isFinite(v.cLat)
+      && haversine([v.cLon, v.cLat], lonlat) < Math.min(TOWN_IN_KM, Number.isFinite(v.r) ? v.r : TOWN_IN_KM);
+    const near = (Number.isFinite(v?.lat) && haversine([v.lon, v.lat], lonlat) < VIA_REACHED_KM)
+      || (Number.isFinite(k) && haversine(pointAtKm(k), lonlat) < VIA_REACHED_KM);
+    // Near it along the route too, so passing close by on the way there doesn't count.
+    if (!inTown && (!near || (Number.isFinite(k) && pr.km < k - 0.3))) return;
+    viaReached(inTown ? "town" : "near", pr.km);
+  }
+}
+// Own via points not yet reached hold off the arrival (auto ones, a picked route option, don't count). One
+// that lies 2 km or more behind you on the route counts as skipped there (the km along the route only moves
+// on by driving it since 0.54), so a via you chose to skip doesn't take the arrival away.
+function ownViasLeft() {
+  const kms = viaKmsNow(), k = state.user?.km ?? 0;
+  return (state.vias || []).some((v, i) => !v.auto && !(Number.isFinite(kms[i]) && k > kms[i] + 2));
+}
+
 function onPosition(lonlat, accuracy, heading = null, speed = null) {
-  const pr = project(lonlat);
+  const pr = project(lonlat, heading, speed);
   state.user = { km: pr.km, min: pr.min, offKm: pr.d, acc: accuracy, at: Date.now(), lonlat };
   state.lastFix = { lonlat, acc: accuracy, at: Date.now() };
   trackHeading(lonlat, heading, speed);
-  trackTurnPassing(lonlat, accuracy);
+  trackTurnPassing(lonlat, accuracy, heading, speed);
   updateLocation();
   const reliable = accuracy == null || accuracy < 100;
   state.offCount = reliable && pr.d > OFF_ROUTE_KM ? state.offCount + 1 : 0;
-  // Once past a via point, it no longer matters for a new route.
-  const viaKms = state.route.viaKms || (state.route.viaKm != null ? [state.route.viaKm] : []);
-  // Passed only once you've really been there (within 1 km of the point itself) and are beyond it
-  // on the route, or well beyond it (10 km) on the route. Leaving the route near the via onto a
-  // road that runs close to the route after it (A16 next to the N3) doesn't count: the via stays,
-  // so a new route still goes through it.
-  const via0 = state.vias?.[0];
-  if (via0 && Number.isFinite(via0.lat) && haversine([via0.lon, via0.lat], lonlat) < 1) state.viaReached = true;
-  if (state.vias?.length && viaKms.length && pr.d < OFF_ROUTE_KM
-      && ((state.viaReached && pr.km > viaKms[0]) || pr.km > viaKms[0] + 10)) {
-    state.viaReached = false;
-    state.vias.shift();
-    state.route.viaKms = viaKms.slice(1);
-    state.route.viaKm = state.route.viaKms[0] ?? null;
-    save();
-  }
+  // A via point is reached once you've been there (0.54): within 75 m of the point (or of where the route
+  // reaches it), or past its step on the route (the routing service's "arrive" there, see trackTurnPassing).
+  // Never because the km along the route is beyond it: on 29 Nov a jump of the km along a route that comes
+  // back past the via hid it. Until reached it stays, also for a reroute.
+  if (reliable) checkViaReached(lonlat, pr);
   // Arrived: within 150 m of the end of the route (or of the destination itself), after having been
   // further away. "Further away" is kept with the route, so a reload near the end doesn't lose it,
   // and a route planned from more than 500 m away counts too. A rough fix (up to 150 m) is enough
@@ -4870,6 +5147,8 @@ const ARRIVE_KM = 0.04, ARRIVE_NEAR_KM = 0.15, ARRIVE_STILL_MS = 20000;
 let arriveTimer = null;
 function checkArrival(pr, lonlat, accuracy) {
   if (state.arrived || !state.route) return;
+  // Never before every via point is reached (0.54: on 29 Nov the confetti came at the via of a round trip).
+  if (ownViasLeft()) return;
   const left = state.route.distanceKm - pr.km;
   const away = state.wasAway || state.route.wasAway || state.route.distanceKm > 0.5;
   if (!away || (accuracy != null && accuracy >= 150)) return;
@@ -4878,7 +5157,7 @@ function checkArrival(pr, lonlat, accuracy) {
   const near = (pr.d < 0.3 && left < ARRIVE_NEAR_KM) || toDest < ARRIVE_NEAR_KM;
   if (!near) return;
   const t = nextTurn();
-  const lastBit = !t || t.type === 10;
+  const lastBit = !t || (t.type === 10 && !t.via);
   const stillFor = state.stillSince ? Date.now() - state.stillSince : 0;
   if (lastBit && stillFor >= ARRIVE_STILL_MS) { celebrateArrival(); return; }
   // Standing still, the phone may send no new position: look again once the 20 s are up.
@@ -5211,7 +5490,7 @@ function reconcileLive() {
         const pr = projectPoint(x.lat, x.lon);
         x.alongKm = Math.round(pr.km * 10) / 10; x.alongMin = Math.round(pr.min); x.offRouteKm = Math.round(pr.d * 100) / 100;
         x._sideV = 0; // side worked out again
-        if (shift > 0.1) { delete x.detourMin; delete x.toKm; delete x.toMin; x.detourTriedAt = 0; } // ask again from the right place
+        if (shift > 0.1) { delete x.detourMin; delete x.toKm; delete x.toMin; delete x.extraKm; delete x.mwKm; x.mwTriedAt = 0; x.detourTriedAt = 0; } // ask again from the right place
         moved = true;
       }
     }
@@ -5292,6 +5571,9 @@ async function fetchDetours(stations) {
   const needs = (s) => !s.near && (!("detourMin" in s) || (s.toKm === undefined && (s.offRouteKm ?? 0) > SERVICE_AREA_KM));
   const todo = stations.filter((s) => needs(s) && !s.detourLoading && !(s.detourTriedAt && now - s.detourTriedAt < DETOUR_RETRY_MS))
     .sort((a, b) => a.alongKm - b.alongKm);
+  // Chargers whose detour is already known (looked up before 0.56.2): whether they sit by a motorway.
+  const known = stations.filter((s) => s.detourMin != null && !todo.includes(s));
+  if (known.length) fetchMotorways(known).then((n) => { if (n) render(); });
   if (!todo.length) return;
   detourBusy = true;
   for (const s of todo) { s.detourTriedAt = now; s.detourLoading = true; }
@@ -5303,8 +5585,9 @@ async function fetchDetours(stations) {
         const { detours, reach } = await api("/detours", { items }, 30000);
         for (const s of chunk) {
           if (detours && s.id in detours) s.detourMin = detours[s.id];
-          if (reach?.[s.id]) { s.toMin = reach[s.id].toMin; s.toKm = reach[s.id].toKm; }
+          if (reach?.[s.id]) { s.toMin = reach[s.id].toMin; s.toKm = reach[s.id].toKm; s.extraKm = reach[s.id].extraKm ?? null; }
         }
+        await fetchMotorways(chunk);
       } catch (e) { reportError(`Detours: ${e.message}`); /* try again in a few minutes */ }
       for (const s of chunk) s.detourLoading = false;
       // Show each batch as it arrives (nearest first), then look up the status of what came into view.
@@ -5835,6 +6118,8 @@ function openNavSheet(ids) {
   $("navSub").innerHTML = [
     way.km < 0.1 ? sp("Here") : sp(`${fmtKm(way.km)} km · ${fmtClock(way.min)}`),
     dm != null && dm >= SHOW_DETOUR_FROM ? sp(`+${dm} min detour`) + (how ? ` (${sp(how)})` : "") : how ? sp(how) : "",
+    // Debug mode (0.56): the numbers behind the reach, to tune OFF_EXTRA_* with real cases.
+    debugMode() ? sp(`[${reach} · off ${(quick.offRouteKm ?? quick._sideD ?? 0).toFixed(2)} km · extra ${quick.extraKm ?? "?"} km · motorway ${quick.mwKm === undefined ? "?" : quick.mwKm === null ? "none" : quick.mwKm + " km"} · along ${quick.alongKm}]`) : "",
     kw ? sp(`${kw} kW`) : "",
     brands.length ? sp(brands.join(", ")) : "",
   ].filter(Boolean).join(" · ");
@@ -5948,7 +6233,7 @@ function occUsual(u, slots) {
   }
   return avg.some((v) => v != null) ? { avg, full } : null;
 }
-function occSvg(today, week, total, nowSlot, slots, arr, weekFull = week) {
+function occSvg(today, week, total, nowSlot, slots, arr, weekFull = week, tickLbl = (h) => String(h).padStart(2, "0")) {
   const W = 320, H = 122, L = 18, R = 6, T = 14, B = 102;
   const top = Math.max(1, total, ...today.filter((v) => v != null), ...week.filter((v) => v != null));
   const x = (i) => L + (i / slots) * (W - L - R);
@@ -5978,7 +6263,7 @@ function occSvg(today, week, total, nowSlot, slots, arr, weekFull = week) {
   };
   const upto = Math.min(slots, nowSlot + 1);
   const grid = [0, top].map((v) => `<line class="occ-grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="occ-lbl" x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`).join("");
-  const ticks = [0, 6, 12, 18, 24].map((h) => `<text class="occ-lbl" x="${x(h * slots / 24)}" y="${H - 4}" text-anchor="${h === 0 ? "start" : h === 24 ? "end" : "middle"}">${String(h).padStart(2, "0")}</text>`).join("");
+  const ticks = [0, 6, 12, 18, 24].map((h) => `<text class="occ-lbl" x="${x(h * slots / 24)}" y="${H - 4}" text-anchor="${h === 0 ? "start" : h === 24 ? "end" : "middle"}">${h === 24 && tickLbl(24) === "00" ? "24" : tickLbl(h)}</text>`).join("");
   // Now and your arrival as small triangles above the plot (0.45, Remco 28 Nov 2026: the vertical lines
   // covered the line near now when you were close). Same viewBox, so the chart keeps its size. Arriving
   // within 10 minutes: only the blue one. The arrival time is in the legend (0.40.2).
@@ -5997,6 +6282,22 @@ function occSvg(today, week, total, nowSlot, slots, arr, weekFull = week) {
 // "All in use since …" when that reading is recent; when it's older, "Full since …; last reading …"
 // (it may still be full, so no duration). Missing readings end a stretch.
 const occHm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+// 0.57 (Remco 29 Nov 16:51: "Tijd in de app altijd tijdzone van de telefoon"): the chart keeps the site's own day
+// (its data is per site-local day), but every time it shows is on the phone's clock. occEpoch() turns a minute of
+// the site's date into a moment (exact across a DST change: the offset is read at that moment), phoneHm() shows it.
+function occEpoch(date, min, tz) {
+  const [y, mo, d] = date.split("-").map(Number);
+  const wall = Date.UTC(y, mo - 1, d) + min * 60000;
+  let t = wall;
+  for (let i = 0; i < 3; i++) {
+    const c = occClock(tz, t), [cy, cm, cd] = c.date.split("-").map(Number);
+    const diff = wall - (Date.UTC(cy, cm - 1, cd) + c.min * 60000);
+    if (!diff) break;
+    t += diff;
+  }
+  return t;
+}
+const phoneHm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function occRun(vals, upto) {
   let end = -1;
   for (let i = Math.min(vals.length, upto) - 1; i >= 0; i--) if (vals[i] === 0) { end = i; break; }
@@ -6005,8 +6306,8 @@ function occRun(vals, upto) {
   while (from > 0 && vals[from - 1] === 0) from--;
   return { from, end };
 }
-function occLastFull(today, nowSlot, yday, slotMin) {
-  const hm = (slot) => occHm(slot * slotMin);
+function occLastFull(today, nowSlot, yday, slotMin, toHm = occHm) {
+  const hm = (slot) => toHm(slot * slotMin);
   const t = occRun(today, nowSlot + 1);
   if (t) {
     let lastRead = -1;
@@ -6038,13 +6339,13 @@ function occSpells(days, slotMin) {
 }
 const occMedian = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
 // While full now: when it's usually free again, from the stretches that lasted longer than this one so far.
-function occFreeAgain(spells, fromMin, nowMin) {
+function occFreeAgain(spells, fromMin, nowMin, toHm = occHm) {
   if (spells.length < 3) return "";
   const elapsed = Math.max(0, nowMin - fromMin);
   const longer = spells.filter((d) => d > elapsed);
   if (longer.length >= 2) {
     const at = Math.max(nowMin + 5, Math.ceil((fromMin + occMedian(longer)) / 5) * 5);
-    return `Usually free again in about ${at - nowMin} min (around ${occHm(at)}).`;
+    return `Usually free again in about ${at - nowMin} min (around ${toHm(at)}).`;
   }
   return `Full for longer than usual (usually ${Math.max(5, Math.round(occMedian(spells) / 5) * 5)} min).`;
 }
@@ -6086,26 +6387,25 @@ function occHtml(m, entry, etaMin) {
   const total = d.total || 0;
   const hasWeek = week.some((v) => v != null);
   const t = clockAndAgo(d.at);
-  const localTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (_) { return ""; } })();
-  const otherTz = d.tz && localTz && occClock(d.tz).min !== occClock(localTz).min;
+  // Times on the phone's clock (0.57); the yesterday line's minutes are shown on today's date (same clock times).
+  const toHm = (min) => phoneHm(occEpoch(clock.date, min, d.tz || "Europe/Amsterdam"));
   // Your arrival, on the site's clock, when it's still today there.
   let arr = null;
   if (etaMin != null && etaMin >= 1) {
     const c = occClock(d.tz, Date.now() + etaMin * 60000);
-    if (c.date === clock.date) arr = { min: c.min, slot: Math.floor(c.min / slotMin), label: `${String(Math.floor(c.min / 60)).padStart(2, "0")}:${String(c.min % 60).padStart(2, "0")}` };
+    if (c.date === clock.date) arr = { min: c.min, slot: Math.floor(c.min / slotMin), label: phoneHm(Date.now() + etaMin * 60000) };
   }
   const anyFull = today.slice(0, nowSlot + 1).includes(0) || weekFull.includes(0);
   const notes = [];
-  const full = occLastFull(today, nowSlot, yday, slotMin);
+  const full = occLastFull(today, nowSlot, yday, slotMin, toHm);
   if (full) notes.push(`<span class="occ-note">${full.text}</span>`);
   if (full?.now) {
     // Every stored day (8), bridged like the chart; today's own finished stretches count too.
     const days = Object.keys(d.days || {}).map((k) => k === clock.date ? today : occBridge(occVals(d.days[k]), slotMin));
-    const again = occFreeAgain(occSpells(days, slotMin), full.from * slotMin, clock.min);
+    const again = occFreeAgain(occSpells(days, slotMin), full.from * slotMin, clock.min, toHm);
     if (again) notes.push(`<span class="occ-note"><b>${again}</b></span>`);
   }
-  if (otherTz) notes.push(`<span class="occ-note">Times are local time at the site.</span>`);
-  const svg = occSvg(today, week, total, nowSlot, slots, arr, weekFull);
+  const svg = occSvg(today, week, total, nowSlot, slots, arr, weekFull, (h) => toHm(h * 60).slice(0, 2));
   return head(t ? `${t.clock}` : "") + svg +
     `<div class="occ-legend"><span><i></i>Today</span>${hasWeek ? `<span><i class="wk"></i>${cmp}</span>` : ""}${anyFull ? `<span><i class="full"></i>Full</span>` : ""}${svg.includes("occ-arr") ? `<span><i class="arr"></i>Arrival <b class="occ-arr-t">@${arr.label}</b></span>` : ""}</div>` + notes.join("");
 }
@@ -6494,8 +6794,8 @@ $("recalc").addEventListener("click", () => { state.lastRerouteAt = 0; reroute()
 
 // ------------------------------------------------------------- rendering
 
-// ---- Road closures: planned full closures (NL: NDW, DE: Autobahn GmbH) in data/closures.json, made by a
-// GitHub job every few hours (interval on the admin page). Only closures on your route in your direction
+// ---- Road closures: planned full closures (NL: NDW, DE: Autobahn GmbH) from the Worker's GET /closures, made by
+// the Worker (or its fallback runner) every few hours (interval on the admin page). Only closures on your route in your direction
 // of travel that are in force when you get there show on the line; Avoid replans around one.
 const CLOSURE_NEAR_M = 40;        // a closure point this close to the route counts as on it (open data vs map: ~15 m)
 const CLOSURE_STEP_M = 120;       // closure lines are checked every this many metres
@@ -6509,7 +6809,8 @@ async function loadClosures() {
   if (closureLoading) return closureLoading;
   closureLoading = (async () => {
     try {
-      const res = await fetch(`data/closures.json?h=${Math.floor(Date.now() / 1800000)}`);
+      // 0.53.2: from the Worker (D1, rebuilt there since Worker 0.23.0); data/closures.json is only the repo's copy now.
+      const res = await fetch(`${WORKER}/closures?h=${Math.floor(Date.now() / 1800000)}`);
       if (res.ok) { closureData = await res.json(); closureAt = Date.now(); }
     } catch (_) { /* no closures this time: the app works as before */ }
     closureLoading = null;
@@ -6710,20 +7011,65 @@ function upcoming() {
 // detour. A charger on the other side with a small detour sits at an exit you can use both ways;
 // one that needs a turn-around at the next junction has a big detour and stays hidden.
 function onMySide(s) {
-  return reachOf(s) !== "roundtrip";
+  const dm = detourOf(s);
+  return reachOf(s) !== "roundtrip" && (dm == null || dm <= MY_SIDE_MAX_DETOUR);
+}
+
+// Off your route along another road (0.56): the charger isn't behind an exit you pass, you drive away along a
+// road the route doesn't take and come back. Route #33tvum / #9ugu3r (29 Nov, Houten → Nieuwegein over the A27
+// and A12 west): Fastned Jutphaas (A2, 4.2 km off), De Forten (A12 east of Lunetten, 2.2 km off), Tesla Bunnik
+// (at the A12 exit Bunnik, 4.0 km off: A12 east, turn, A12 back west), De Knoest / De Kroon (A27 south of where
+// the route joins it, 1.4–1.6 km off) all read "via an exit" in 0.55; Ravensewetering (behind exit 18 of the A12
+// the route drives, 0.74 km off) rightly so. "Turn around" = driving a stretch of motorway out and back that
+// isn't your route (Remco 29 Nov 14:09). Ionity Dietmannsried (in the village, 4 km from the A7 exit you take)
+// is no turn around: local roads there and back from the exit. So:
+//   - more than EXIT_NEAR_KM from the route and by a motorway (s.mwKm, from /motorways: the nearest
+//     highway=motorway within 400 m, Worker 0.26) → off your route. Not known yet (lookup pending or failed)
+//     counts as by a motorway, as in 0.56.1;
+//   - otherwise: the extra distance driven (A→S + S→B − A→B, Worker 0.25) more than a straight there and back
+//     allows: OFF_EXTRA_PER_KM × the distance + OFF_EXTRA_KM (a service area on the other carriageway a few
+//     hundred metres off: on to the next junction and back).
+// The extra distance alone can't tell Bunnik from Dietmannsried: over another motorway it's about a straight
+// there and back too (#9ugu3r: De Forten 2.19 km off, 6.8 km extra; Bunnik 4.0 km off, 11 km extra).
+const EXIT_NEAR_KM = 1.0, MOTORWAY_NEAR_KM = 0.4, OFF_EXTRA_PER_KM = 3, OFF_EXTRA_KM = 2;
+function offAlongRoad(s) {
+  const off = s.offRouteKm ?? s._sideD;
+  if (off == null || off <= SIDE_CLOSE_KM || s.near) return false;
+  if (off > EXIT_NEAR_KM && !(s.mwKm === null || s.mwKm > MOTORWAY_NEAR_KM)) return true;
+  return s.extraKm != null && s.extraKm > OFF_EXTRA_PER_KM * off + OFF_EXTRA_KM;
+}
+// Asks the Worker whether chargers over EXIT_NEAR_KM off the route sit by a motorway (only those need it;
+// each spot once, kept by the Worker for 30 days). A failed lookup is asked again after 10 minutes.
+async function fetchMotorways(list) {
+  const now = Date.now();
+  // Only where it can matter: over 1 km off and a detour over the Easy to reach limit (shorter is never "turn around").
+  const todo = list.filter((s) => !s.near && (s.offRouteKm ?? 0) > EXIT_NEAR_KM && (s.detourMin ?? 0) > MY_SIDE_MAX_DETOUR
+    && s.mwKm === undefined && !(s.mwTriedAt && now - s.mwTriedAt < 10 * 60 * 1000)).slice(0, 20);
+  if (!todo.length) return 0;
+  for (const s of todo) s.mwTriedAt = now;
+  try {
+    const { near } = await api("/motorways", { points: todo.map((s) => ({ id: s.id, lat: s.lat, lon: s.lon })) }, 15000);
+    for (const s of todo) if (near && s.id in near) s.mwKm = near[s.id];
+    return todo.length;
+  } catch (e) { reportError(`Motorways: ${e.message}`); return 0; }
 }
 
 // How you get to a charger:
 //   "route"     pull straight in (on your side, next to the motorway, or on the route itself)
 //   "exit"      leave at an exit and rejoin in the same direction (short detour)
-//   "roundtrip" you have to turn around and come back, or it's far off (long detour)
+//   "roundtrip" you have to turn around and come back: right by the route line (SIDE_CLOSE_KM), or (0.56)
+//               off along a road the route doesn't take (offAlongRoad())
+// Otherwise further from the line it is "exit"; how long the detour is (and so whether "Easy to reach"
+// shows it, onMySide()) is the detour's own business, not the side's (0.55). A short detour (≤ 6 min) is
+// never "roundtrip" by offAlongRoad(), so Easy to reach keeps what 0.55 showed.
 function reachOf(s) {
   const dm = detourOf(s);
   const side = sideOf(s), exit = s._exitSide;
   const short = dm == null || dm <= MY_SIDE_MAX_DETOUR;
-  if (side === "right") return short ? "route" : "roundtrip";
-  if (side === "left") return dm != null && dm <= MY_SIDE_MAX_DETOUR ? "exit" : "roundtrip";
-  if (exit) return short ? "exit" : "roundtrip";
+  const close = s._sideD != null && s._sideD <= SIDE_CLOSE_KM;
+  if (side === "right") return short ? "route" : close || offAlongRoad(s) ? "roundtrip" : "exit";
+  if (side === "left") return (close && !(dm != null && dm <= MY_SIDE_MAX_DETOUR)) || (!short && offAlongRoad(s)) ? "roundtrip" : "exit";
+  if (exit) return !short && offAlongRoad(s) ? "roundtrip" : "exit";
   // Right on the route line: the detour decides.
   return dm == null || dm <= SHOW_DETOUR_FROM ? "route" : short ? "exit" : "roundtrip";
 }
@@ -7354,8 +7700,9 @@ function viasAhead() {
   const kms = state.route?.viaKms || (state.route?.viaKm != null ? [state.route.viaKm] : []), u = state.user, out = [];
   (state.vias || []).forEach((v, i) => {
     const km = kms[i];
-    if (v.auto || !Number.isFinite(km) || km <= u.km) return;
-    out.push({ km, name: shortPlace(v.label) || v.label || "" });
+    // 0.54: a via stays until it's reached (checkViaReached), also when the km along the route is past it.
+    if (v.auto || !Number.isFinite(km)) return;
+    out.push({ km: Math.max(km, u.km), name: shortPlace(v.label) || v.label || "" });
   });
   return out;
 }
@@ -7788,6 +8135,26 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.58", date: "2026-12-01", title: { en: "Roundabouts and towns as via", nl: "Rotondes en plaatsen als via", pt: "Rotundas e localidades como ponto intermédio" },
+    items: { en: ["After a roundabout the next instruction comes as soon as you leave it, not hundreds of metres later.", "Exits are right more often when the map couldn’t be read: an exit right after the start of the route, and a junction onto a short motorway stretch (A27 → A28).", "A town as via (without a street) is passed, not driven into: if your way runs along the town anyway, that counts, and after a reroute the via follows where you come from (from Bunnik the A12 passes Zeist)."],
+      nl: ["Na een rotonde komt de volgende aanwijzing zodra je hem verlaat, niet honderden meters later.", "Afritten kloppen vaker als de kaart niet gelezen kon worden: een afrit vlak na het begin van de route, en een knooppunt naar een kort stuk snelweg (A27 → A28).", "Een plaats als via (zonder straat) wordt gepasseerd, niet ingereden: loopt je weg er toch langs, dan telt dat, en na een nieuwe route volgt het viapunt waar je vandaan komt (vanaf Bunnik gaat de A12 langs Zeist)."],
+      pt: ["Depois de uma rotunda, a instrução seguinte aparece logo que sai dela, não centenas de metros depois.", "As saídas ficam certas mais vezes quando o mapa não pôde ser lido: uma saída logo no início do percurso e um nó para um troço curto de autoestrada (A27 → A28).", "Uma localidade como ponto intermédio (sem rua) é passada, sem entrar nela: se o caminho já passa junto à localidade, isso conta, e depois de um novo percurso o ponto acompanha de onde vem."] } },
+  { v: "0.57", date: "2026-11-30", title: { en: "Times on your phone’s clock", nl: "Tijden op de klok van je telefoon", pt: "Horas no relógio do seu telemóvel" },
+    items: { en: ["The day chart of a charger in another time zone (Portugal, or when your phone is set to another zone) now shows its hours, “full since”, “usually free again around” and your arrival on your phone’s clock, like the rest of the app."],
+      nl: ["De daggrafiek van een lader in een andere tijdzone (Portugal, of als je telefoon op een andere zone staat) toont de uren, “vol sinds”, “meestal weer vrij rond” en je aankomst nu op de klok van je telefoon, net als de rest van de app."],
+      pt: ["O gráfico do dia de um carregador noutro fuso horário (Portugal, ou quando o telemóvel está noutro fuso) mostra agora as horas, “cheio desde”, “normalmente livre por volta das” e a sua chegada no relógio do telemóvel, como o resto da aplicação."] } },
+  { v: "0.56", date: "2026-11-29", title: { en: "Off your route is “turn around” again", nl: "Van je route af is weer “keren”", pt: "Fora do percurso volta a ser “inverter a marcha”" },
+    items: { en: ["A charger on a road your route doesn’t take (a service area on another motorway, or past your destination) shows “turn around” (red) again instead of “via an exit”. Behind an exit you pass (a business park next to the motorway, a village a few km away) it stays “via an exit”."],
+      nl: ["Een lader aan een weg die je route niet neemt (een verzorgingsplaats aan een andere snelweg, of voorbij je bestemming) staat weer als “keren” (rood) in plaats van “via een afrit”. Achter een afrit waar je langskomt (een bedrijventerrein naast de snelweg, een dorp een paar km verderop) blijft het “via een afrit”."],
+      pt: ["Um carregador numa estrada que o seu percurso não usa (uma área de serviço noutra autoestrada, ou depois do destino) volta a aparecer como “inverter a marcha” (a vermelho) em vez de “por uma saída”. Depois de uma saída por onde passa (um parque empresarial junto à autoestrada, uma aldeia a poucos km) continua “por uma saída”."] } },
+  { v: "0.55", date: "2026-11-29", title: { en: "Chargers behind an exit", nl: "Laders achter een afrit", pt: "Carregadores depois de uma saída" },
+    items: { en: ["A charger a little way off the motorway behind an exit (a business park, an Autohof) no longer counts as “turn around” because it lies on the other side of the road: you reach it via the exit, and only the extra minutes decide whether “Easy to reach” shows it."],
+      nl: ["Een lader iets van de snelweg af achter een afrit (een bedrijventerrein, een Autohof) telt niet meer als “keren” omdat hij aan de overkant ligt: je komt er via de afrit, en alleen de extra minuten bepalen of “Makkelijk bereikbaar” hem toont."],
+      pt: ["Um carregador um pouco afastado da autoestrada depois de uma saída (um parque empresarial, um Autohof) já não conta como “inverter a marcha” por ficar do outro lado da estrada: chega lá pela saída, e só os minutos extra decidem se “Fácil acesso” o mostra."] } },
+  { v: "0.54", date: "2026-11-29", title: { en: "Via points and turns in town", nl: "Tussenpunten en afslagen in de stad", pt: "Pontos intermédios e mudanças de direção na cidade" },
+    items: { en: ["A via point is shown as the via (blue dot and its name), no longer as the destination’s flag, and you only arrive at the end of the trip.", "A via point stays on screen until you’ve been there, also on a route that comes back along the same streets.", "The instruction row has two lines: the next turn big, and under it the turn after it when that comes soon, or on a motorway the next exit. No more exit box on other roads.", "Right-angle turns in town are recognised as you make them, so the next instruction comes straight away.", "Debug line: tap it to copy the route id."],
+      nl: ["Een tussenpunt staat er als tussenpunt (blauwe stip en zijn naam), niet meer als de vlag van de bestemming, en je komt pas aan aan het eind van de rit.", "Een tussenpunt blijft in beeld tot je er geweest bent, ook op een route die door dezelfde straten terugkomt.", "De instructieregel heeft twee regels: de volgende afslag groot, en daaronder de afslag erna als die snel komt, of op de snelweg de volgende afrit. Geen afritvak meer op andere wegen.", "Haakse afslagen in de stad worden herkend terwijl je ze neemt, zodat de volgende instructie meteen komt.", "Debugregel: tik erop om de route-id te kopiëren."],
+      pt: ["Um ponto intermédio aparece como ponto intermédio (ponto azul e o seu nome), já não como a bandeira do destino, e só chega no fim da viagem.", "Um ponto intermédio fica no ecrã até lá ter passado, também num percurso que volta pelas mesmas ruas.", "A linha de instruções tem duas linhas: a próxima mudança de direção em grande e, por baixo, a seguinte quando vem logo a seguir, ou na autoestrada a próxima saída. Já não há caixa de saída noutras estradas.", "As viragens em ângulo reto na cidade são reconhecidas enquanto as faz, por isso a instrução seguinte aparece logo.", "Linha de depuração: toque nela para copiar o id do percurso."] } },
   { v: "0.53", date: "2026-11-28", title: { en: "Route choices on a map", nl: "Routekeuzes op een kaartje", pt: "Escolhas de percurso num mapa" },
     items: { en: ["Choosing a route: the options are shown on a small map, each in its own colour with a letter (A, B, C) that matches its card. Tap a line on the map to see which card it is.", "Long trips get real alternatives: other corridors further away are found now (on a trip to Austria, via Koblenz or via Munich), where before it often said there was only one sensible route.", "When the route service is too busy to compare routes, the app says so instead of “only one sensible route”."],
       nl: ["Route kiezen: de opties staan op een kaartje, elk in een eigen kleur met een letter (A, B, C) die bij zijn kaart hoort. Tik op een lijn op het kaartje om te zien welke kaart het is.", "Lange ritten krijgen echte alternatieven: andere corridors verder weg worden nu gevonden (op een rit naar Oostenrijk via Koblenz of via München), waar eerder vaak stond dat er maar één zinnige route was.", "Als de routedienst te druk is om routes te vergelijken, zegt de app dat in plaats van “maar één zinnige route”."],
@@ -8044,7 +8411,7 @@ function helpHtml() {
   <ul>
     <li><b>To</b>: a town or address. <b>From</b> left empty means where you are now. The <b>×</b> empties a field.</li>
     <li>Tap a field to see the last ten <b>places you used</b>; type to narrow them down. The × next to one forgets it.</li>
-    <li><b>+</b> next to To adds a <b>via</b> point (up to two), for example via Luxembourg instead of Brussels. The screen reads bottom to top, like your drive: a new via goes right under To, so enter them in the order you'll pass them. A <b>town</b> as via is passed on the main road nearest to it; a <b>street address</b> is driven to exactly. The × on a via removes it.</li>
+    <li><b>+</b> next to To adds a <b>via</b> point (up to two), for example via Luxembourg instead of Brussels. The screen reads bottom to top, like your drive: a new via goes right under To, so enter them in the order you'll pass them. A <b>town</b> as via is passed, not driven into: when your way runs along the town anyway, that counts, also after a reroute; otherwise the route passes it on the main road nearest to it. A <b>street address</b> is driven to exactly. The × on a via removes it.</li>
     <li>Without a via, you get <b>route options</b> to choose from, with their main roads and the cities on the way.</li>
     <li><b>Chargers</b>: the brands to look for, and the charging power you want (see Charging power). Tap the brands row for the list: brands found in several countries first, then brands found mainly in one country, under its flag. <b>All</b> or <b>None</b> next to a group picks the whole group.</li>
     <li><b>Simulate the drive</b>: drives the route for you, sped up, to try the app at home.</li>
@@ -8054,7 +8421,7 @@ function helpHtml() {
   <p>Your destination is at the top, you are at the bottom, and the chargers are in between in the order you reach them. Each row shows the distance and driving time to the charger itself (beyond an exit or on the other side of the road, including the drive there and any turn-around) and its maximum power (<span class="kw">${BOLT}</span>).</p>
   <p>The main roads to your destination are on the line too, styled like that country's road signs, each with how far ahead it starts and how long it is (↕). The top shows the road you're on and the next two. Prefer fewer rows? Tap a road row, or in the brands button (top left) set <b>Main roads on the line</b> to <b>Changes only</b>: a road number then only shows where the road changes. Tap a road number on the line to bring the rows back.</p>
   <p>The <b>☰ menu</b> top left holds Change route and Help. Top right is how old the <b>charger status</b> is; tap it to update.</p>
-  <p>Your own row shows the <b>next turn</b>: a big arrow, the distance counting down and the road you turn onto. At a roundabout you see which exit to take. In the last 500 m the row pulses in the direction you turn. On a motorway, the <b>next exit</b> on your side counts down on the right. An instruction stays until you're past it.</p>
+  <p>Your own row shows the <b>next turn</b>: a big arrow, the distance counting down and the road you turn onto. At a roundabout you see which exit to take. In the last 500 m the row pulses in the direction you turn. A smaller line under it shows the turn after it when that comes soon, or on a motorway the <b>next exit</b> on your side. A via point shows as a blue dot with its name. An instruction stays until you're past it.</p>
   <p>Once you've <b>arrived</b>, the list shows the chargers within 15 km of your destination, the nearest at the bottom. Tap <b>Go</b> (or press and hold a charger and choose Plan route here) to drive to one.</p>
   <p>The bottom line shows a compass, the time of your last location update, and the road you're on with the nearest exit or town (for example A17 Zevenbergen), or on smaller roads the town and street.</p>
 

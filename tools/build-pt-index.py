@@ -3,7 +3,8 @@
 
 Usage:  python3 tools/build-pt-index.py [static.xml]
         Without a file it downloads the inventory itself (~180 MB, streamed, never held in memory).
-        Runs weekly in .github/workflows/pt-index.yml.
+        Since 28 Nov 2026 the Worker builds the same file itself (src/files-job.js, weekly); this script is the
+        fallback runner's (tools/occ-fallback.py, env PT_INDEX_OUT).
 
 Keeps every site with at least one charge point of 50 kW or more, whatever the operator, with each
 point's id and power, so the live job (tools/build-pt-status.py) and the Worker (/status, country PT)
@@ -19,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pt_datex as D  # noqa: E402
 
 FAST_KW = 50
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "pt-fast-sites.json")
+OUT = os.environ.get("PT_INDEX_OUT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "pt-fast-sites.json")  # PT_INDEX_OUT: the fallback runner (tools/occ-fallback.py)
 
 # (key, EVSE-id pattern, operator/name pattern). Keep in step with BRANDS in src/evailability-worker.js.
 BRANDS = [

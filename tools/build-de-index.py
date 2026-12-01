@@ -6,7 +6,8 @@ The Worker's POST /extra-sites uses it as a second list of where chargers are, n
 (like NDW in the Netherlands and the Belgian, French and Portuguese indexes): sites Open Charge Map
 lacks still show along the route. Live status keeps coming from OCPDB (DE) and E-Control (AT) per site.
 
-Run weekly by .github/workflows/de-index.yml (and by hand). Standard library only.
+Since 28 Nov 2026 the Worker builds the same file weekly (src/files-job.js); this script is the fallback runner's
+(tools/occ-fallback.py) and can run by hand. Standard library only.
 
     python3 tools/build-de-index.py [OUT]           (default data/de-fast-sites.json)
 

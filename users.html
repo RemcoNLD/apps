@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.1.0"><!-- raise with each change -->
+<meta name="app-version" content="0.1.1"><!-- raise with each change -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Users · EVailability</title>
@@ -167,7 +167,7 @@
 </div>
 
 <script>
-const WORKER = "https://ionity.remco-dv.workers.dev"; // same as admin.html
+const WORKER = /\.workers\.dev$/.test(location.hostname) ? location.origin : "https://evailability.remco-dv.workers.dev"; // 28 Nov 2026: the Worker serves this page itself (Worker 0.20.0, renamed from "ionity")
 const KEY = "evailability-admin-token"; // shared with admin.html (same site)
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -411,7 +411,7 @@ function renderSelfService() {
 // reaches a server), then the key on its own lines for typing or pasting. A mail link can only carry
 // plain text, so no bigger font: the key stands alone, with space around it. Not in the subject, which
 // shows on lock screens and in previews.
-const APP_URL = "https://remconld.github.io/apps/evailability.html";
+const APP_URL = "https://evailability.remco-dv.workers.dev/evailability.html"; // 0.1.1: the Worker serves the app (GitHub Pages was taken down by the account flag, 28 Nov 2026)
 // The key email in the language the request was made in (the app's language then).
 const MAIL = {
   en: { subject: "Your EVailability access is ready", text: (label, key, spaced, url) => `Hi ${label},

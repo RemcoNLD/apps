@@ -1,0 +1,13 @@
+# Not served by the Worker (wrangler.toml [assets]); everything else in the repo is.
+.git
+.github
+.wrangler
+node_modules
+src
+tools
+/wrangler.toml
+/README.md
+.gitignore
+/index.html
+__pycache__
+*.py

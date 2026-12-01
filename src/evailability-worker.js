@@ -1,4 +1,12 @@
 // EVailability (formerly "Ionity route") – Cloudflare Worker proxy
+// Since 0.20.0 (28 Nov 2026) it also serves the app's pages (static assets, wrangler.toml [assets]) and runs the
+// occupancy job itself (src/occ-job.js, data in D1), so nothing at run time depends on GitHub any more.
+// Since 0.21.0 (28 Nov 2026) it also makes the France and Portugal live snapshots (src/live-job.js) and runs the
+// nightly fold of the occupancy profiles (src/occ-fold.js); without Workers Paid the fallback runner does
+// (tools/occ-fallback.py: GitHub, then the Synology), writing the same D1 rows through Cloudflare's D1 API.
+import { runOccupancy, occTileFromDb, occLogText, occStatus } from "./occ-job.js";
+import { runLive, liveGet } from "./live-job.js";
+import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } from "./files-job.js";
 //
 // Endpoints
 //   GET  /                      health check: shows which secrets are set
@@ -10,32 +18,44 @@
 //                               -> route + chargers of those brands along it (detour minutes only when cached)
 //   POST /status                {stations:[{id, lat, lon, country, brand}]}
 //   POST /fr-status             {stations:[{id, lat, lon, brand}]}  France (old app copies; 0.30+ get France from /status)
-//   (POST /status also answers Portugal and France, from 5-minute snapshots made by GitHub jobs: pt-live.yml, fr-live.yml)
+//   (POST /status also answers Portugal and France, from 5-minute snapshots in D1 table live: made by the Worker
+//    with Workers Paid (src/live-job.js), else by the fallback runner (tools/occ-fallback.py))
 //   POST /be-status             {stations:[{id, lat, lon, brand}]}  Belgium: pins → index sites with their stall ids (no live call)
 //   GET  /be-evse?id=<evse>     Belgium: one stall's live status (Eco-Movement; at most one call per 10 s, else retryAfterMs)
 //   GET  /debug/be?id=<evse>    Belgium: raw Eco-Movement answer for one stall
 //                               -> live availability per station (NL, DE, AT)
 //   POST /detours               {items:[{id, lat, lon, a:[lon,lat], b:[lon,lat]}]} (max 20)
 //                               -> detour minutes per charger (a, b: route points 3 km before and after it)
+//   POST /motorways             (0.26.0) {points:[{id, lat, lon}]} (max 20) -> {near: {id: km to the nearest motorway
+//                               within 400 m, or null}, failed}; Overpass, kept 30 days per spot (the app's "turn around")
 //   GET  /brands                the brands the app can show (key, name, colour)
 //   GET  /logo/<brand>          the brand's site icon, fetched from its website and kept 7 days in KV
 //   GET  /debug/brands          which Open Charge Map operators each brand matches
 //   GET  /where?lat=&lon=       street and town at a point (for the location line off the main roads)
 //   GET  /debug/route/<id>      a routing result kept by a /plan with debug:true (app in debug mode), 30 days in KV
 //                               ?part=request|app|ors for one part (ors = the routing service's raw answer)
+//   GET  /admin/errors?hours=24 admin (0.24.0): the Worker's own errors (5xx answers, cron jobs that threw) from D1 table
+//                               err_log, newest first, at most 200; each with the request's ray (shown by the app at a 5xx)
+//   GET  /admin/routes          admin (0.24.0): the latest 50 stored routes, newest first, from KV metadata (when, from, to,
+//                               km, vias, Worker, key name); one KV list call per load (usage page → Settings → Debug routes)
 //   POST /nearby                {at:[lon,lat], km?:15, brands} -> chargers of those brands within km (max 25) of the
 //                               point, nearest first (Open Charge Map, the same cached boxes as /plan); the app asks
 //                               live status for the rows it shows. Used after arrival (app 0.48).
 //   POST /alternatives          {from, to, via?, tune?} -> up to 3 route options (roads, cities, time, Ionity count, thin line), failed
-//   GET  /closures/schedule     hours between road-closure updates (read by the GitHub job .github/workflows/closures.yml)
+//   GET  /closures/schedule     hours between road-closure updates (read by tools/build-closures.py, the fallback runner's builder)
+//   GET  /closures              public (0.23.0): the road closures (data/closures.json) from D1, made by the Worker's hourly
+//                               Cron Trigger (src/files-job.js) or the fallback runner; the static asset until the first run
 //   POST /extra-sites           {pts:[[lon,lat],…] (max 150), brands} -> fast chargers of those brands within 1.5 km of the
 //                               points from the country indexes (BE, FR, PT, DE incl. AT), for sites Open Charge Map misses
 //   GET  /occupancy/config      public: occupancy on/off, followed brands and their name patterns (read by occupancy.yml)
-//                               ?all=1: every brand (read by de-index.yml)
+//                               ?all=1: every brand (read by tools/build-de-index.py, the fallback runner)
 //   GET  /occupancy/at?part=     public: free/total at the followed brands' Austrian sites (E-Control), for occupancy.yml
 //   GET  /occupancy?lat=&lon=&brand=  free chargers per 5 min (slotMin) over the last 8 days at the nearest followed site (branch occ)
 //   GET  /admin/usage           usage per data source (header Authorization: Bearer <ADMIN_TOKEN>)
-//   GET  /admin/timer           the 5-minute timer that starts GitHub jobs: its state (POST: check the GitHub App now)
+//   GET  /admin/timer           the 5-minute timer that starts GitHub jobs: its state, plus (0.22.0) `occ`: the occupancy
+//                               runners' heartbeats and the last nightly fold from D1 (POST: check the GitHub App now)
+//   GET  /admin/files           (0.23.0) road closures, Germany index, Portugal index: when made, by whom, last attempt
+//   POST /admin/files           {job: "closures"|"deindex"|"ptindex"} runs that job now (waits for it; ~10-60 s)
 //   GET  /admin/push            push notifications for the usage page: public key, subscriptions (POST: subscribe, unsubscribe, test)
 //   GET  /admin/alerts          alert rules, targets with their state, open incidents and the log
 //                               (POST: save-defaults, save-rule, ack, unack, resolve, clear-log); see "admin alerts"
@@ -79,7 +99,7 @@
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.19.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.28.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -97,6 +117,8 @@ const OCM_KNOWN_IONITY_POI = 301661;
 
 const ALLOWED_ORIGINS = [
   "https://remconld.github.io",
+  "https://evailability.remco-dv.workers.dev", // the pages themselves since 0.20.0 (static assets)
+  "https://ionity.remco-dv.workers.dev", // its name until 28 Nov 2026
   "null", // a file opened directly from your laptop
 ];
 
@@ -349,7 +371,7 @@ const SETTINGS = [
   { key: "legacyCode", type: "bool", label: "Old access code (11-proef)", def: () => true,
     help: "On: the old shared 9-digit code still opens the app, and devices that used it keep working. Switch off once everyone has a personal key (Users page); those devices then ask for a key." },
   { key: "frLive", type: "bool", label: "France live", def: (env) => env.FR_LIVE !== "off",
-    help: "Off: French chargers show no live data. France comes from a 5-minute snapshot made by the GitHub job France live (fr-live.yml), started by the timer." },
+    help: "Off: French chargers show no live data. France comes from a 5-minute snapshot of the national file, made by the Worker (Workers Paid) or by the fallback runner (GitHub, Synology)." },
   { key: "ndwDiscovery", type: "bool", label: "Netherlands: extra chargers from NDW", def: (env) => env.NDW_DISCOVERY !== "off",
     help: "Sites Open Charge Map doesn't have, found in NDW's live data along the route." },
   { key: "indexDiscovery", type: "bool", label: "Other countries: extra chargers from the indexes", def: () => true,
@@ -357,7 +379,7 @@ const SETTINGS = [
   { key: "ocmIonityOperatorId", type: "text", label: "Open Charge Map operator id for Ionity", def: (env) => env.OCM_IONITY_OPERATOR_ID || "",
     help: "Empty: found automatically. Only fill in if that lookup fails." },
   { key: "occupancy", type: "bool", label: "Occupancy through the day", def: () => true,
-    help: "On: the GitHub job Occupancy (occupancy.yml) notes every 5 minutes how many chargers are free at the followed brands' sites (each source slows down by itself to 10, 15 or 30 minutes when it rate-limits, and speeds up again after a calm hour; NL from NDW, DE from MobiData BW, AT from E-Control through the Worker, FR and PT from their snapshots) and keeps 8 days on the branch occ; the app's charger card shows today against the same day last week. No KV writes. Off: the timer stops starting it and the job writes nothing (the stored days stay)." },
+    help: "On: with Workers Paid the Worker itself (since 0.20.0, data in D1), otherwise the GitHub job Occupancy (occupancy.yml), notes every 5 minutes how many chargers are free at the followed brands' sites (each source slows down by itself to 10, 15 or 30 minutes when it rate-limits, and speeds up again after a calm hour; NL from NDW, DE from MobiData BW, AT from E-Control through the Worker, FR and PT from their snapshots) and keeps 8 days on the branch occ; the app's charger card shows today against the same day last week. No KV writes. Off: the timer stops starting it and the job writes nothing (the stored days stay)." },
   { key: "occupancyBrands", type: "brands", label: "Occupancy: brands", def: () => "ionity, fastned",
     help: "Tap to pick the brands to follow. Fewer Dutch brands means fewer NDW calls per run (one small call per site area instead of a full scan of NL), so NL can be read more often: about 21 calls for Ionity, 172 for Ionity + Fastned, a full scan of 284 for all Dutch brands (NDW accepts the full scan every 15 minutes). Germany costs one MobiData BW call per brand. KV writes stay zero." },
   { key: "occupancyMinutes", type: "choice", options: [5, 10, 15, 30], unit: "min", label: "Occupancy: fastest interval", def: () => 5,
@@ -367,7 +389,7 @@ const SETTINGS = [
   { key: "cardMapZoom", type: "choice", options: [14, 15, 16, 17, 18, 19], unit: "", label: "Charger card: map zoom", def: () => 17,
     help: "Zoom level of that picture: 14 shows the junction and the surroundings, 17 the service area, 19 the parking bays (satellite)." },
   { key: "closuresHours", type: "choice", options: [6, 12, 24, 48], label: "Road closures: hours between updates", def: () => 12,
-    help: "How often the GitHub job fetches planned closures (NL, DE). It wakes every 6 hours and skips until this much time has passed; Run workflow on GitHub always updates." },
+    help: "How often planned closures (NL, DE) are fetched. Since Worker 0.23 the Worker checks once an hour (with Workers Paid) and fetches when this much time has passed; the fallback runner (GitHub, then the Synology) steps in at twice this. Jobs → Road closures and indexes → Run now always updates." },
 ];
 let SET = null; // this request's settings (loaded at the start of each request, see route)
 let SAVED = {};  // what's actually saved (incl. hidden keys such as frGapPlan)
@@ -646,20 +668,35 @@ async function geocode(env, q) {
     const data = await fetchJson(url, { headers: orsHeaders(env) }, "Geocoder");
     // exact: an address, street or named spot, driven to as it is. A town or region isn't: as a via
     // point it's passed on the main road nearest to it, not through its centre.
-    const hits = (data.features || []).map((f) => ({
-      label: f.properties?.label || f.properties?.name || q,
-      lon: f.geometry.coordinates[0],
-      lat: f.geometry.coordinates[1],
-      exact: ["address", "street", "venue", "postalcode"].includes(f.properties?.layer),
-    }));
+    const hits = (data.features || []).map((f) => {
+      const exact = ["address", "street", "venue", "postalcode"].includes(f.properties?.layer);
+      const h = { label: f.properties?.label || f.properties?.name || q, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], exact };
+      // 0.28.0: a town's size (km from its centre) from the geocoder's box: as a via point, a route that
+      // runs that close to the centre passes it (townKm()).
+      if (!exact && Array.isArray(f.bbox) && f.bbox.length === 4) h.r = townKm(h.lat, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3]);
+      return h;
+    });
     if (hits.length) return hits;
   } catch (_) { /* fall back to Nominatim below */ }
   const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(q)}`;
   const data = await fetchJson(url, {
     headers: { "User-Agent": "evailability personal app (github.com/RemcoNLD)" },
   }, "Nominatim");
-  return data.map((d) => ({ label: d.display_name, lat: +d.lat, lon: +d.lon,
-    exact: !["city", "town", "village", "municipality", "county", "state", "region", "suburb", "hamlet"].includes(d.addresstype) }));
+  return data.map((d) => {
+    const h = { label: d.display_name, lat: +d.lat, lon: +d.lon,
+      exact: !["city", "town", "village", "municipality", "county", "state", "region", "suburb", "hamlet"].includes(d.addresstype) };
+    const b = (d.boundingbox || []).map(Number); // [minLat, maxLat, minLon, maxLon]
+    if (!h.exact && b.length === 4 && b.every(Number.isFinite)) h.r = townKm(h.lat, b[2], b[0], b[3], b[1]);
+    return h;
+  });
+}
+// How far from its centre a town reaches (km), from its box: the larger half side, plus 1 km for the
+// edge of town along a main road, kept within 2-10 km. Unknown: TOWN_PASS_KM.
+const TOWN_PASS_KM = 4;
+function townKm(lat, minLon, minLat, maxLon, maxLat) {
+  const half = Math.max((maxLat - minLat) * 111 / 2, (maxLon - minLon) * 111 * Math.cos(lat * Math.PI / 180) / 2);
+  if (!Number.isFinite(half) || half <= 0) return TOWN_PASS_KM;
+  return Math.round(Math.min(10, Math.max(2, half + 1)) * 10) / 10;
 }
 
 // The routing service looks for a road within 350 m of each point by default. A GPS fix in a
@@ -683,30 +720,64 @@ function pointAhead(route, i, km) {
   return j;
 }
 const signedTurn = (a, b) => ((b - a + 540) % 360) - 180; // + = right
+// A point at km k along the full shape (interpolated between its points).
+function posAtKm(route, k) {
+  const { coords: C, km } = route;
+  if (k <= km[0]) return C[0];
+  let lo = 0, hi = C.length - 1;
+  if (k >= km[hi]) return C[hi];
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (km[mid] <= k) lo = mid; else hi = mid; }
+  const t = (k - km[lo]) / ((km[hi] - km[lo]) || 1);
+  return [C[lo][0] + t * (C[hi][0] - C[lo][0]), C[lo][1] + t * (C[hi][1] - C[lo][1])];
+}
+// 0.24.0: a step's angle is measured at the step itself: the bearing over the 20 m before its way point
+// against the 20 m after it, never reaching back before the previous step's point or on past the next
+// one (half the gap when they're closer). Until 0.23 "after" was measured 150-230 m on, which in town
+// took in the next turn too (test drive 29 Nov: "turn right onto De Polder" came out as -29, "turn right
+// onto Herman Heijermanshove" as -173, the last turn before the destination as null), and the app's
+// "passed by turning" rule never fired for those. A roundabout keeps its net angle (entry to exit).
+const TURN_ARM_KM = 0.02, TURN_ARM_MIN_KM = 0.005;
 function turnsOf(route) {
   const C = route.coords;
   const out = [];
   let prevName = "";
-  for (const st of route.steps) {
+  const kmOf = route.steps.map((st) => (st.way_points ? route.km[st.way_points[0]] : null));
+  for (let s = 0; s < route.steps.length; s++) {
+    const st = route.steps[s];
     const name = st.name && st.name !== "-" ? st.name : "";
     if (!st.way_points) continue;
     if ([6, 11].includes(st.type)) { if (name) prevName = name; continue; }
     const i0 = st.way_points[0], i1 = st.way_points[1] ?? i0;
+    const k0 = route.km[i0];
+    // The nearest other step points before and after this one (a step at the same spot doesn't count).
+    let prevK = -Infinity, nextK = Infinity;
+    for (let j = s - 1; j >= 0; j--) if (kmOf[j] != null && kmOf[j] < k0 - 1e-6) { prevK = kmOf[j]; break; }
+    for (let j = s + 1; j < kmOf.length; j++) if (kmOf[j] != null && kmOf[j] > k0 + 1e-6) { nextK = kmOf[j]; break; }
+    const end = route.km[route.km.length - 1];
     const b0 = pointBack(route, i0, 0.06);
-    const before = b0 < i0 ? bearingDeg(C[b0], C[i0]) : null;
-    // After: for a roundabout from where you leave it, otherwise 150-250 m on.
-    const from = st.type === 7 || st.type === 8 ? i1 : pointAhead(route, i0, 0.15);
-    const to = pointAhead(route, from, 0.08);
-    const after = to > from ? bearingDeg(C[from], C[to]) : null;
+    let before = null, after = null;
+    if (st.type === 7 || st.type === 8) {
+      // A roundabout: from 60 m before the entry to 80 m past its exit (not past the next step).
+      const kb = Math.max(k0 - 0.06, Number.isFinite(prevK) ? Math.min(k0 - TURN_ARM_MIN_KM, (prevK + k0) / 2) : 0);
+      const kx = route.km[i1], ka = Math.min(kx + 0.08, Number.isFinite(nextK) && nextK > kx ? nextK : kx + 0.08, end);
+      if (k0 - kb > 0.002) before = bearingDeg(posAtKm(route, kb), posAtKm(route, k0));
+      if (ka - kx > 0.002) after = bearingDeg(posAtKm(route, kx), posAtKm(route, ka));
+    } else {
+      const armB = Math.max(TURN_ARM_MIN_KM, Math.min(TURN_ARM_KM, (k0 - prevK) / 2, k0));
+      const armA = Math.max(TURN_ARM_MIN_KM, Math.min(TURN_ARM_KM, (nextK - k0) / 2));
+      if (k0 - armB >= 0 && k0 > 0.002) before = bearingDeg(posAtKm(route, k0 - armB), posAtKm(route, k0));
+      if (k0 + armA <= end + 1e-9 && end - k0 > 0.002) after = bearingDeg(posAtKm(route, k0), posAtKm(route, Math.min(end, k0 + armA)));
+    }
     const angle = before != null && after != null ? Math.round(signedTurn(before, after)) : null;
+    const before60 = b0 < i0 ? bearingDeg(C[b0], C[i0]) : null; // for the roundabout shape below
     // Roundabout-shaped (an untagged roundabout the routing service calls "keep left/right" or a slight
     // turn): within 200 m a right, then a long left, then a right (right-hand traffic). Since .97
     // stricter, after a curvy junction in Houten (Dampolder) showed as a roundabout: only for keep and
     // slight steps, at least 100° of left, and that left turn packed into 80 m (a roundabout is small;
     // a bend in the road is not).
     let flags = "";
-    if ([4, 5, 12, 13].includes(st.type) && before != null) {
-      let pos = 0, neg = 0, last = before, leftFrom = null, leftTo = null;
+    if ([4, 5, 12, 13].includes(st.type) && before60 != null) {
+      let pos = 0, neg = 0, last = before60, leftFrom = null, leftTo = null;
       const end = pointAhead(route, i0, 0.2);
       for (let i = i0; i < end; i++) {
         if (route.km[i + 1] - route.km[i] < 0.004) continue;
@@ -719,7 +790,15 @@ function turnsOf(route) {
       const leftKm = leftFrom == null ? Infinity : leftTo - leftFrom;
       if (pos > 30 && neg >= 100 && pos + neg > 160 && leftKm <= 0.08) flags += "r";
     }
-    out.push([Math.round(route.km[i0] * 100) / 100, st.type, name, st.exit_number || 0, angle, flags, prevName]);
+    // 0.24.0: the routing service ends every leg with an "arrive" step, also at a via point; flag "v" marks
+    // those (the app shows them as the via, not as the destination).
+    if (st.type === 10 && end - k0 > 0.05) flags += "v";
+    const row = [Math.round(k0 * 100) / 100, st.type, name, st.exit_number || 0, angle, flags, prevName];
+    // 0.28.0: a roundabout's exit (km where it leaves it): the app judges it passed there. Until now the
+    // app took the next step's km, and a "continue" step after the exit isn't in this list, so that
+    // was often the next junction (De Rede, Houten: 0.5 km on, the instruction stayed far too long).
+    if (st.type === 7 || st.type === 8) row.push(Math.round(route.km[i1] * 1000) / 1000);
+    out.push(row);
     if (name) prevName = name;
   }
   return out;
@@ -1095,7 +1174,7 @@ const ionityAlongRoute = (env, route, corridorKm) => sitesAlongRoute(env, route,
 // switching route options then don't use the (scarce: 500 a day) matrix quota again.
 function detourKeyAB(id, a, b) {
   const bearing = (Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI + 360) % 360;
-  return `det2:${id}:${Math.round(bearing / 45) % 8}`;
+  return `det3:${id}:${Math.round(bearing / 45) % 8}`; // det3 (0.25): with extraKm
 }
 const detourItem = (route, s) => ({
   id: s.id, lat: s.lat, lon: s.lon,
@@ -1113,8 +1192,11 @@ function cachedDetours(route, stations) {
   }
   return result;
 }
-// A detour as remembered: {min, toMin, toKm}. min = extra minutes; toMin/toKm = the drive from
+// A detour as remembered: {min, toMin, toKm, extraKm}. min = extra minutes; toMin/toKm = the drive from
 // route point A (3 km before) to the charger itself, so the app can show the real way there.
+// extraKm (0.25) = A→S + S→B − A→B in km: how much further you drive. The app compares it with the
+// charger's distance from the route to tell "leave at the exit next to it and come back" from "drive
+// off along another road and come back" (a service area on a motorway the route doesn't take).
 
 // items: [{id, lat, lon, a:[lon,lat], b:[lon,lat]}]
 async function detourItems(env, items) {
@@ -1147,11 +1229,13 @@ async function detourItems(env, items) {
         const SB = m.durations?.[2 * k + 1]?.[2 * k + 1];
         const AB = m.durations?.[2 * k]?.[2 * k + 1];
         const ASm = m.distances?.[2 * k]?.[2 * k]; // metres
+        const SBm = m.distances?.[2 * k + 1]?.[2 * k + 1], ABm = m.distances?.[2 * k]?.[2 * k + 1];
         if ([AS, SB, AB].every((v) => typeof v === "number")) {
           const d = {
             min: Math.max(0, Math.round((AS + SB - AB) / 60)),
             toMin: Math.round(AS / 6) / 10,
             toKm: typeof ASm === "number" ? Math.round(ASm / 100) / 10 : null,
+            extraKm: [ASm, SBm, ABm].every((v) => typeof v === "number") ? Math.max(0, Math.round((ASm + SBm - ABm) / 100) / 10) : null,
           };
           result.set(it.id, d);
           memoSet(detourKeyAB(it.id, it.a, it.b), d, 6 * 3600 * 1000);
@@ -1262,6 +1346,8 @@ async function occTile(tile) {
   if (memo !== undefined) return memo;
   const promise = (async () => {
     countCall("Occupancy");
+    // 0.20.0: from D1 (written by src/occ-job.js); the branch occ on GitHub only as long as there's no D1.
+    if (ENV_NOW?.DB) { try { return await occTileFromDb(ENV_NOW.DB, tile); } catch (e) { if (!/no such table/.test(e.message)) throw e; return null; } }
     const sha = await liveSha("occ");
     const res = await fetch(OCC_RAW_AT(sha, tile), { cf: { cacheTtl: 3600 } });
     if (res.status === 404) return null; // nothing followed in this tile
@@ -1318,13 +1404,16 @@ async function occAtSites(env, brands) {
   return list;
 }
 async function handleOccupancyAt(request, env, url) {
+  return json(request, await occAtPart(env, Math.max(0, Math.floor(Number(url.searchParams.get("part")) || 0))));
+}
+// One part of /occupancy/at; also called straight by the occupancy job in this Worker (0.20.0).
+async function occAtPart(env, part) {
   const brands = occBrands(env);
-  if (!brands.length) return json(request, { ok: false, reason: "off" });
-  if (!env.ECONTROL_API_KEY) return json(request, { ok: false, reason: "no E-Control key" });
-  const part = Math.max(0, Math.floor(Number(url.searchParams.get("part")) || 0));
+  if (!brands.length) return { ok: false, reason: "off" };
+  if (!env.ECONTROL_API_KEY) return { ok: false, reason: "no E-Control key" };
   const key = `occat:${brands.join(",")}:${part}`;
   const memo = memoGet(key);
-  if (memo !== undefined) return json(request, await memo);
+  if (memo !== undefined) return memo;
   const promise = (async () => {
     const all = await occAtSites(env, brands);
     const parts = Math.ceil(all.length / OCC_AT_PART);
@@ -1344,7 +1433,7 @@ async function handleOccupancyAt(request, env, url) {
   })();
   memoSet(key, promise, 4 * 60 * 1000);
   promise.catch(() => memoSet(key, undefined, 1));
-  return json(request, await promise);
+  return promise;
 }
 
 // ---------------------------------------------------------------- live status (AT)
@@ -1609,6 +1698,17 @@ async function frWhole(ids, url = FR_DYNAMIC_URL) {
 
 // France live status: the index (data/fr-fast-sites.json) places the sites; their state comes from the
 // 5-minute snapshot below. frWhole() above (the old whole-file read) is only used by /debug/fr-range now.
+// 0.20.0: the country indexes are static assets of this Worker (data/), read without leaving it.
+async function assetOrFetch(url, init) {
+  const m = url.match(/^https:\/\/remconld\.github\.io\/apps\/(data\/[^?]+)/);
+  // 0.23.0: a file the Worker (or the fallback runner) rebuilt sits in D1 table files; the asset is the repo's copy.
+  if (m) { const body = await fileBody(m[1]); if (body) return new Response(body, { headers: { "Content-Type": "application/json" } }); }
+  if (m && ENV_NOW?.ASSETS) {
+    const res = await ENV_NOW.ASSETS.fetch(new Request(`https://assets.local/${m[1]}`));
+    if (res.ok) return res;
+  }
+  return fetch(url, init);
+}
 const FR_INDEX_URL = "https://remconld.github.io/apps/data/fr-fast-sites.json"; // tools/build-fr-index.py
 const FR_INDEX_MS = 24 * 3600 * 1000;
 const FR_NOT_LIVE_MS = 24 * 3600 * 1000; // newest change at a site older than this: its data looks frozen
@@ -1622,7 +1722,7 @@ async function frIndex() {
   if (frIndexState && Date.now() - frIndexState.at < FR_INDEX_MS) return frIndexState.promise;
   const promise = (async () => {
     countCall("PAN FR index");
-    const res = await fetch(FR_INDEX_URL, { cf: { cacheTtl: 3600 } });
+    const res = await assetOrFetch(FR_INDEX_URL, { cf: { cacheTtl: 3600 } });
     if (!res.ok) throw new HttpError(502, `France index: HTTP ${res.status}`);
     const data = await res.json();
     const ids = new Set(), grid = new Map();
@@ -1666,6 +1766,8 @@ async function frSnapshot() {
   if (frSnapState && Date.now() - frSnapState.at < PT_SNAPSHOT_MS) return frSnapState.promise;
   const promise = (async () => {
     countCall("FR live");
+    // 0.21.0: the snapshot in D1 (Worker or fallback runner); the branch live-fr only when D1 has none.
+    if (ENV_NOW?.DB) { try { const d = await liveGet(ENV_NOW.DB, "FR"); if (d) return d; } catch (e) { if (!/no such table/.test(e.message)) console.log("France D1", e.message); } }
     let sha = null;
     try { sha = await liveSha("live-fr"); } catch (e) { console.log("France refs failed", e.message); }
     if (sha && frSnapLast?.sha === sha) return frSnapLast.data;
@@ -1768,7 +1870,7 @@ async function ptIndex() {
   if (ptIndexState && Date.now() - ptIndexState.at < PT_INDEX_MS) return ptIndexState.promise;
   const promise = (async () => {
     countCall("PT index");
-    const res = await fetch(PT_INDEX_URL, { cf: { cacheTtl: 3600 } });
+    const res = await assetOrFetch(PT_INDEX_URL, { cf: { cacheTtl: 3600 } });
     if (!res.ok) throw new HttpError(502, `Portugal index: HTTP ${res.status}`);
     const data = await res.json();
     const grid = new Map();
@@ -1834,6 +1936,7 @@ async function ptSnapshot() {
   if (ptSnapState && Date.now() - ptSnapState.at < PT_SNAPSHOT_MS) return ptSnapState.promise;
   const promise = (async () => {
     countCall("PT live");
+    if (ENV_NOW?.DB) { try { const d = await liveGet(ENV_NOW.DB, "PT"); if (d) return d; } catch (e) { if (!/no such table/.test(e.message)) console.log("Portugal D1", e.message); } }
     let sha = null;
     try { sha = await ptLiveSha(); } catch (e) { console.log("Portugal refs failed", e.message); }
     if (sha && ptSnapLast?.sha === sha) return ptSnapLast.data; // nothing new since the last read
@@ -1923,7 +2026,7 @@ async function beIndex() {
   if (beIndexState && Date.now() - beIndexState.at < 24 * 3600 * 1000) return beIndexState.promise;
   const promise = (async () => {
     countCall("BE index");
-    const res = await fetch(BE_INDEX_URL, { cf: { cacheTtl: 3600 } });
+    const res = await assetOrFetch(BE_INDEX_URL, { cf: { cacheTtl: 3600 } });
     if (!res.ok) throw new HttpError(502, `Belgium index: HTTP ${res.status}`);
     const data = await res.json();
     const grid = new Map();
@@ -2231,6 +2334,33 @@ async function handleNearby(request, env) {
   return json(request, { at, km, brands, stations });
 }
 
+// Puts each town via (snapFlags[i] true) where the route passes it; changes vias in place (see handlePlan).
+async function placeTownVias(env, from, to, vias, snapFlags, reachKm) {
+  const viaPass = vias.map(() => false), tight = vias.map(() => false);
+  const centres = vias.map((v) => [...v]);
+  for (let i = 0; i < vias.length; i++) {
+    if (snapFlags[i] !== true) continue;
+    const prev = i === 0 ? from : vias[i - 1];
+    const next = i === vias.length - 1 ? to : centres[i + 1];
+    const R = Math.min(10, Math.max(1.5, Number(reachKm[i]) || TOWN_PASS_KM));
+    try {
+      const direct = await roughRoute(env, [prev, next], false);
+      const foot = nearestOnLine(direct.coords, centres[i]);
+      if (foot && foot.d <= R) {
+        vias[i] = [+foot.p[0].toFixed(6), +foot.p[1].toFixed(6)];
+        viaPass[i] = true; tight[i] = true;
+        continue;
+      }
+    } catch (_) { /* try the old way */ }
+    try {
+      const rough = await roughRoute(env, [prev, centres[i], next]);
+      const p = snapToMainRoad(rough, centres[i]);
+      if (p && haversineKm(p, centres[i]) < 15) vias[i] = [+p[0].toFixed(5), +p[1].toFixed(5)];
+    } catch (_) { /* keep the centre */ }
+  }
+  return { viaPass, tight };
+}
+
 async function handlePlan(request, env) {
   const body = await request.json().catch(() => ({}));
   const { from, to, via } = body;
@@ -2244,18 +2374,17 @@ async function handlePlan(request, env) {
   const brands = [...new Set((Array.isArray(body.brands) ? body.brands : ["ionity"]).filter((k) => BRAND[k]))];
   if (!brands.length) brands.push("ionity");
 
-  // A via point that is a town (viaSnap true) is passed on the numbered road nearest to it:
-  // plan a rough route through its centre, then take the point where that route runs on an
-  // A or N road closest to the centre. Its coordinates go back to the app, which keeps them.
-  const snapFlags = Array.isArray(body.viaSnap) ? body.viaSnap : [];
-  for (let i = 0; i < vias.length; i++) {
-    if (snapFlags[i] !== true) continue;
-    try {
-      const rough = await roughRoute(env, [from, vias[i], to]);
-      const p = snapToMainRoad(rough, vias[i]);
-      if (p && haversineKm(p, vias[i]) < 15) vias[i] = [+p[0].toFixed(5), +p[1].toFixed(5)];
-    } catch (_) { /* keep the centre */ }
-  }
+  // A via point that is a town (viaSnap true, sent as the town's centre) is passed, not driven into
+  // (0.28.0, Remco 1 Dec: "via Zeist" kept sending him back over the A27/A28 into Zeist, where from
+  // Bunnik the A12 passes Zeist anyway):
+  //  1. the route from the point before it to the point after it, without the town: when that runs within
+  //     the town's reach of its centre (viaR from the geocoder's box, else TOWN_PASS_KM), the via goes on
+  //     that route where it comes closest to the centre ("pass": the route is the same as without it);
+  //  2. else as before: a rough route through the centre, and the point where it runs on an A or N road
+  //     closest to the centre.
+  // The app sends the centre on every plan (also a reroute), so the point follows where you come from.
+  const { viaPass, tight } = await placeTownVias(env, from, to, vias,
+    Array.isArray(body.viaSnap) ? body.viaSnap : [], Array.isArray(body.viaR) ? body.viaR : []);
   // Closures the driver chose to avoid: up to 10 small rings (4 to 12 points), closed here if needed.
   let avoid = null;
   if (body.avoid != null) {
@@ -2314,6 +2443,12 @@ async function handlePlan(request, env) {
     route = { ...full, steps, viaKms, viaKm: viaKms[0] ?? null, ends: full.ends.filter((i) => !hiddenEnds.has(i)) };
     const raw = rawRoute.get(full);
     if (raw) rawRoute.set(route, raw);
+  } else if (tight.some(Boolean)) {
+    // A via put on the route line itself: snap it within 25 m, so it can't jump to the other carriageway
+    // (which would mean turning around there). If the routing service finds no road that close, as usual.
+    const radii = points.map((p, j) => (j > 0 && j <= vias.length && tight[j - 1] ? VIA_ON_ROAD_M : SNAP_RADIUS_M));
+    try { route = await getRouteCached(env, points, avoid, radii); }
+    catch (_) { route = await getRouteCached(env, points, avoid); }
   } else {
     route = await getRouteCached(env, points, avoid);
   }
@@ -2393,7 +2528,8 @@ async function handlePlan(request, env) {
     stations,
     brands,
     paid: isPaid(env), // Workers Paid: the app updates France by itself and more chargers ahead
-    vias, // as used: a town via point moved onto its nearest main road
+    vias, // as used: a town via point moved onto the route past it, or onto its nearest main road
+    viaPass, // 0.28.0: per via, true when the route passes the town anyway (the via sits on that route)
     // Map tiles along the Dutch part of the route, for the second source of chargers (NDW).
     ndwTiles: ndwTilesAlong(route, env),
     // Points along the rest of the route (every km, outside NL), for the country indexes (POST /extra-sites).
@@ -2411,7 +2547,7 @@ async function handlePlan(request, env) {
         id, at: result.generatedAt, worker: WORKER_VERSION,
         request: body, ors: raw ? { points: raw.points, answer: raw.data } : { cached: "raw answer no longer kept (route came from the Worker's cache)" },
         app: result,
-      }), { expirationTtl: DEBUG_ROUTE_TTL_S });
+      }), { expirationTtl: DEBUG_ROUTE_TTL_S, metadata: debugRouteMeta(body, result, WHO_OF.get(request)) });
       countCall("KV writes");
       result.debugId = id;
     } catch (e) { result.debugError = `Couldn't store the routing result: ${e.message}`; }
@@ -2526,7 +2662,7 @@ async function handleNdwSites(request, env) {
 // site it lacks (Fastned Brecht Oost on the E19, missing on 22 Nov) never showed. The Worker already
 // keeps a list of fast sites per country for live status: Belgium (Eco-Movement), France (IRVE),
 // Portugal (MOBI.E) and, since 0.13.0, Germany with part of Austria (MobiData BW's OCPDB, built weekly
-// by de-index.yml). /plan sends points along the route outside NL (every km); the app sends them in
+// by the Worker itself since 0.23.0, src/files-job.js). /plan sends points along the route outside NL (every km); the app sends them in
 // pieces to /extra-sites, which answers the sites of the asked brands within 1.5 km. No outside calls
 // and no KV writes: the indexes are static files read at most once a day per Worker copy. The app adds
 // what it doesn't have yet (same rule as NDW's sites); live status then works through the usual paths.
@@ -2558,7 +2694,7 @@ async function deIndex() {
   if (deIndexState && Date.now() - deIndexState.at < 24 * 3600 * 1000) return deIndexState.promise;
   const promise = (async () => {
     countCall("DE index");
-    const res = await fetch(DE_INDEX_URL, { cf: { cacheTtl: 3600 } });
+    const res = await assetOrFetch(DE_INDEX_URL, { cf: { cacheTtl: 3600 } });
     if (!res.ok) throw new HttpError(502, `Germany index: HTTP ${res.status}`);
     const data = await res.json();
     const grid = new Map();
@@ -2788,12 +2924,13 @@ function bigCitiesAlong(route, fromKm, toKm) {
   return [...hits.entries()].sort((a, b) => a[1] - b[1]).map(([n]) => n);
 }
 
-// A cheap route (simplified geometry, no country info) only to discover a corridor.
-async function roughRoute(env, points) {
+// A cheap route (simplified geometry, no country info) only to discover a corridor. simplify false: the
+// full shape (a town via is put on it, 0.28.0).
+async function roughRoute(env, points, simplify = true) {
   const data = await fetchJson(`${ORS_BASE}/directions/driving-car/geojson`, {
     method: "POST",
     headers: orsHeaders(env),
-    body: JSON.stringify({ coordinates: points, radiuses: snapRadii(points), instructions: true, geometry_simplify: true }),
+    body: JSON.stringify({ coordinates: points, radiuses: snapRadii(points), instructions: true, geometry_simplify: simplify }),
   }, "Routing");
   const f = data.features?.[0];
   if (!f) throw new HttpError(502, "Routing returned no route");
@@ -2831,6 +2968,22 @@ function offsetPoint(route, f, offKm) {
 
 // Where the detour route runs on a numbered main road closest to the help point: plan through
 // that spot instead, so the chosen route has no side trip to a field somewhere.
+// The point of a line nearest to p (on a segment, not only at its points): {p: [lon, lat], d: km}.
+const VIA_ON_ROAD_M = 25;
+function nearestOnLine(coords, p) {
+  if (!coords?.length) return null;
+  const kx = 111.32 * Math.cos(p[1] * Math.PI / 180), ky = 110.57;
+  let best = null;
+  for (let i = 0; i < coords.length; i++) {
+    const a = coords[i], b = coords[i + 1] || a;
+    const ax = (a[0] - p[0]) * kx, ay = (a[1] - p[1]) * ky, bx = (b[0] - p[0]) * kx, by = (b[1] - p[1]) * ky;
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    const x = ax + t * dx, y = ay + t * dy, d = Math.hypot(x, y);
+    if (!best || d < best.d) best = { d, p: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])] };
+  }
+  return best;
+}
 function snapToMainRoad(rough, p) {
   let best = null, bestD = Infinity;
   for (const st of rough.steps) {
@@ -3106,6 +3259,46 @@ async function handlePlaces(request, env) {
   return json(request, { places });
 }
 
+// ---- 0.26.0: is a charger next to a motorway? (POST /motorways {points: [{id, lat, lon}]} → {near: {id: km|null}})
+// The app's "turn around" (0.56.1): a charger over 1 km off your route that sits by a motorway (a service area, or a
+// site at an exit of a motorway the route doesn't take, e.g. Tesla Bunnik at the A12 east of Lunetten) means driving
+// that motorway out and back; one in a town (Ionity Dietmannsried, 4 km from the A7) is reached over local roads
+// from the exit, no turning on a motorway. One Overpass request per batch (≤ 20 points); kept 30 days per spot
+// (~100 m) in KV and a day in memory. km = distance to the nearest highway=motorway within MOTORWAY_NEAR_M,
+// null = none. Points whose lookup failed are left out (the app treats them as unknown and asks again later).
+const MOTORWAY_NEAR_M = 400;
+const motorwayKey = (x) => `mw1:${x.lat.toFixed(3)},${x.lon.toFixed(3)}`;
+async function handleMotorways(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const pts = (Array.isArray(body.points) ? body.points : [])
+    .filter((x) => x && typeof x.id === "string" && Number.isFinite(x.lat) && Number.isFinite(x.lon)).slice(0, 20);
+  const near = {}, misses = [];
+  for (const x of pts) {
+    let hit = memoGet(motorwayKey(x));
+    if (hit === undefined && env.USAGE) {
+      try { const t = await kvGet(env, motorwayKey(x)); if (t != null) { hit = JSON.parse(t).km ?? null; memoSet(motorwayKey(x), hit, 24 * 3600 * 1000); } } catch (_) { hit = undefined; }
+    }
+    if (hit !== undefined) near[x.id] = hit; else misses.push(x);
+  }
+  let failed = 0;
+  if (misses.length) {
+    const parts = misses.map((x) => `way[highway=motorway](around:${MOTORWAY_NEAR_M},${x.lat.toFixed(5)},${x.lon.toFixed(5)});`).join("");
+    let data = null;
+    try { data = await overpassJson(`[out:json][timeout:10];(${parts});out geom;`, 8000); } catch (_) { failed = misses.length; }
+    if (data) {
+      for (const x of misses) {
+        let best = Infinity;
+        for (const el of data.elements || []) best = Math.min(best, distanceToElement(el, x.lat, x.lon));
+        const km = best <= MOTORWAY_NEAR_M / 1000 ? Math.round(best * 100) / 100 : null;
+        near[x.id] = km;
+        memoSet(motorwayKey(x), km, 24 * 3600 * 1000);
+        if (env.USAGE) { try { await env.USAGE.put(motorwayKey(x), JSON.stringify({ km }), { expirationTtl: 30 * 24 * 3600 }); countCall("KV writes"); } catch (_) {} }
+      }
+    }
+  }
+  return json(request, { near, failed });
+}
+
 async function describeOption(env, route, via, pois, maxCities = 4, mainRoadKm = 30) {
   learnCountries(route, pois.map((p) => ({
     index: projectOnRoute([p.AddressInfo?.Longitude, p.AddressInfo?.Latitude], route).index,
@@ -3212,9 +3405,10 @@ async function handleDetours(request, env) {
     .filter((it) => it && typeof it.id === "string" && Number.isFinite(it.lat) && Number.isFinite(it.lon) && ok(it.a) && ok(it.b))
     .slice(0, 20);
   const det = await detourItems(env, items);
-  // detours: id -> extra minutes (as before); reach: id -> {toMin, toKm} from route point A to the charger.
+  // detours: id -> extra minutes (as before); reach: id -> {toMin, toKm} from route point A to the charger,
+  // + extraKm (0.25): the extra distance driven (A→S + S→B − A→B).
   const detoursOut = {}, reach = {};
-  for (const [id, d] of det) { detoursOut[id] = d.min; reach[id] = { toMin: d.toMin, toKm: d.toKm }; }
+  for (const [id, d] of det) { detoursOut[id] = d.min; reach[id] = { toMin: d.toMin, toKm: d.toKm, extraKm: d.extraKm ?? null }; }
   return json(request, { detours: detoursOut, reach, checkedAt: new Date().toISOString() });
 }
 
@@ -3301,7 +3495,17 @@ async function handleStatus(request, env) {
     }
     memoSet(k, Date.now(), TRIAL_STATUS_GAP_MS);
   }
-  return json(request, { status: await statusForMany(stations, env), checkedAt: new Date().toISOString(), paid: isPaid(env) });
+  // 0.24.0: an unexpected error inside one lookup (29 Nov 09:55 UTC: one /status answered 500, cause not
+  // logged) answers "failed" per charger instead of a 500, so the app keeps what it shows and asks again.
+  let status;
+  try { status = await statusForMany(stations, env); }
+  catch (e) {
+    countCall("Status errors");
+    await logError(env, { ...reqInfo(request), kind: "status", status: 200, msg: `statusForMany: ${e?.message || e?.name || String(e)}`, detail: e?.stack || "" });
+    const note = `lookup failed: ${String(e?.message || e?.name || "error").slice(0, 80)}`;
+    status = Object.fromEntries(stations.map((st) => [st.id, { failed: true, note }]));
+  }
+  return json(request, { status, checkedAt: new Date().toISOString(), paid: isPaid(env) });
 }
 
 // ---------------------------------------------------------------- access
@@ -3336,7 +3540,90 @@ async function handleDebugRoute(request, env, id, part) {
   });
 }
 
-const PUBLIC_PATHS = new Set(["/", "/unlock", "/service-status", "/self-service", "/request", "/request/status", "/trial/extend", "/contact", "/contact/cancel-delete", "/request/withdraw", "/brands", "/admin/usage", "/admin/settings", "/admin/users", "/admin/timer", "/admin/push", "/admin/alerts", "/closures/schedule", "/occupancy/config", "/occupancy/at"]);
+// 0.24.0: the latest stored routes as a list on the usage page (Settings → Debug routes), so a route id
+// cut off on the app's debug line can still be found. Each stored route carries KV metadata (at most
+// 1024 bytes, read by list() without reading the values): when, from, to, km, vias, Worker, key name.
+// Labels are the app's own when it sends them (fromLabel/toLabel/viaLabels), else coordinates; cut to 40.
+const cut = (t, n = 40) => { const s = String(t ?? "").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+const llText = (p) => (Array.isArray(p) && p.every(Number.isFinite) ? `${(+p[1]).toFixed(4)}, ${(+p[0]).toFixed(4)}` : "");
+function debugRouteMeta(body, result, who) {
+  const meta = {
+    at: result.generatedAt, km: result.route?.distanceKm ?? null, vias: Array.isArray(body.via) ? (valid2(body.via) ? 1 : body.via.length) : 0,
+    from: cut(body.fromLabel || llText(body.from)), to: cut(body.toLabel || llText(body.to)), worker: WORKER_VERSION, user: cut(who?.name || who?.id || "", 24),
+  };
+  if (Array.isArray(body.viaLabels) && body.viaLabels.length) meta.via = cut(body.viaLabels.map((x) => cut(x, 24)).join(" · "), 50);
+  while (JSON.stringify(meta).length > 1000) { meta.from = cut(meta.from, meta.from.length - 5); meta.to = cut(meta.to, meta.to.length - 5); if (meta.via) meta.via = cut(meta.via, 20); }
+  return meta;
+}
+const valid2 = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+const ROUTES_LIST_MAX = 50;
+// GET /admin/routes (admin): the stored debug routes, newest first, at most 50. One KV list operation per
+// call (KV lists keys in name order, not by time, so it pages through them all: one list call per 1000 keys).
+// Keys stored before 0.24.0 have no metadata: shown with their id and when they were stored (expiry − 30 d).
+async function handleRoutesList(request, env) {
+  checkAdmin(request, env);
+  if (!env.USAGE) throw new HttpError(503, "No KV store bound");
+  const keys = [];
+  let cursor;
+  for (let page = 0; page < 5; page++) {
+    const r = await env.USAGE.list({ prefix: "debugroute:", cursor });
+    countCall("KV lists");
+    keys.push(...r.keys);
+    if (r.list_complete || !r.cursor) break;
+    cursor = r.cursor;
+  }
+  const routes = keys.map((k) => {
+    const m = k.metadata || {};
+    const at = m.at || (k.expiration ? new Date(k.expiration * 1000 - DEBUG_ROUTE_TTL_S * 1000).toISOString() : null);
+    return { id: k.name.slice("debugroute:".length), at, meta: !!k.metadata, from: m.from || null, to: m.to || null, via: m.via || null,
+      vias: m.vias ?? null, km: m.km ?? null, worker: m.worker || null, user: m.user || null, expires: k.expiration ? new Date(k.expiration * 1000).toISOString() : null };
+  }).sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))).slice(0, ROUTES_LIST_MAX);
+  return json(request, { routes, total: keys.length, keptDays: DEBUG_ROUTE_TTL_S / 86400 });
+}
+
+// ---- 0.24.0: the Worker's own error log. Every 5xx answer and every cron job that throws is (1) one JSON line in
+// Workers Logs (wrangler.toml [observability]; searchable by ray in the dashboard) and (2) a row in D1 table err_log,
+// kept 14 days, at most 30 rows a minute per Worker copy, so the usage page (Status → Worker errors) and a D1 query
+// show it without the dashboard. The app shows the ray with a server error, so a screenshot leads to the row.
+const ERR_KEEP_DAYS = 14, ERR_PER_MIN = 30;
+let errBudget = { min: 0, n: 0 };
+const ERR_SQL = "CREATE TABLE IF NOT EXISTS err_log (at TEXT NOT NULL, ray TEXT NOT NULL, kind TEXT, path TEXT, status INTEGER, msg TEXT, detail TEXT, app TEXT, dev TEXT, user TEXT, PRIMARY KEY (at, ray)) WITHOUT ROWID";
+async function logError(env, rec) {
+  const row = { ev: "error", at: new Date().toISOString(), ray: rec.ray || `x${Math.random().toString(36).slice(2, 10)}`, kind: rec.kind || "request",
+    path: rec.path || "", status: rec.status ?? null, msg: String(rec.msg || "").slice(0, 300), detail: String(rec.detail || "").slice(0, 1500),
+    app: rec.app || "", dev: rec.dev || "", user: rec.user || "" };
+  console.log(JSON.stringify(row));
+  const m = Math.floor(Date.now() / 60000);
+  if (errBudget.min !== m) errBudget = { min: m, n: 0 };
+  if (++errBudget.n > ERR_PER_MIN || !env?.DB) return;
+  try {
+    await env.DB.batch([
+      env.DB.prepare(ERR_SQL),
+      env.DB.prepare("INSERT OR REPLACE INTO err_log (at, ray, kind, path, status, msg, detail, app, dev, user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(row.at, row.ray, row.kind, row.path, row.status, row.msg, row.detail, row.app, row.dev, row.user),
+      env.DB.prepare("DELETE FROM err_log WHERE at < ?").bind(new Date(Date.now() - ERR_KEEP_DAYS * 86400000).toISOString()),
+    ]);
+  } catch (e) { console.log("err_log write failed", e.message); }
+}
+function reqInfo(request) {
+  const u = new URL(request.url);
+  return { ray: request.headers.get("cf-ray") || "", path: u.pathname, app: (u.searchParams.get("v") || "").slice(0, 20), dev: (u.searchParams.get("d") || "").slice(0, 12),
+    user: WHO_OF.get(request)?.name || WHO_OF.get(request)?.id || "" };
+}
+// GET /admin/errors?hours=24 (admin): newest first, at most 200.
+async function handleErrors(request, env) {
+  checkAdmin(request, env);
+  const hours = Math.min(Math.max(Number(new URL(request.url).searchParams.get("hours")) || 24, 1), ERR_KEEP_DAYS * 24);
+  if (!env.DB) return json(request, { errors: [], hours, note: "No D1 database bound" });
+  let rows = [];
+  try {
+    await env.DB.prepare(ERR_SQL).run();
+    rows = (await env.DB.prepare("SELECT * FROM err_log WHERE at >= ? ORDER BY at DESC LIMIT 200").bind(new Date(Date.now() - hours * 3600000).toISOString()).all()).results || [];
+  } catch (e) { throw new HttpError(500, `err_log: ${e.message}`); }
+  return json(request, { errors: rows, hours, keepDays: ERR_KEEP_DAYS });
+}
+
+const PUBLIC_PATHS = new Set(["/", "/unlock", "/service-status", "/self-service", "/request", "/request/status", "/trial/extend", "/contact", "/contact/cancel-delete", "/request/withdraw", "/brands", "/admin/usage", "/admin/settings", "/admin/users", "/admin/timer", "/admin/push", "/admin/alerts", "/closures/schedule", "/closures", "/admin/files", "/admin/routes", "/admin/errors", "/occupancy/config", "/occupancy/at", "/occupancy/log"]);
 function elfProef(code) {
   const d = String(code || "").replace(/[\s.\-]/g, "");
   if (!/^\d{9}$/.test(d) || /^0+$/.test(d)) return false;
@@ -3912,15 +4199,32 @@ async function route(request, env) {
     const h = Number(setting(env, "closuresHours"));
     return json(request, { hours: [6, 12, 24, 48].includes(h) ? h : 12 }); // an old saved "Off" (0) counts as 12
   }
+  if (path === "/closures" && request.method === "GET") {
+    // Public on purpose (the file was public on GitHub Pages): the app's road closures. D1 first, else the asset.
+    const body = await closuresBody(env);
+    if (!body) throw new HttpError(404, "No road closures yet");
+    return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300", ...corsHeaders(request) } });
+  }
+  if (path === "/admin/files" && (request.method === "GET" || request.method === "POST")) return handleFiles(request, env);
+  if (path === "/admin/routes" && request.method === "GET") return handleRoutesList(request, env);
+  if (path === "/admin/errors" && request.method === "GET") return handleErrors(request, env);
   if (path === "/occupancy/config" && request.method === "GET") {
     // Public on purpose: on/off and brand name patterns only, for the GitHub job (no secrets there).
-    const all = url.searchParams.get("all") === "1"; // de-index.yml: every brand, whatever is followed
+    const all = url.searchParams.get("all") === "1"; // tools/build-de-index.py (the fallback runner): every brand, whatever is followed
     const keys = all ? BRANDS.map((b) => b.key) : occBrands(env);
     return json(request, { on: keys.length > 0, keepDays: OCC_KEEP_DAYS, everyMin: occEveryMin(env),
       brands: keys.map((k) => ({ key: k, live: BRAND[k].live.source, evse: BRAND[k].evse.source })) });
   }
   if (path === "/occupancy" && request.method === "GET") return handleOccupancy(request, env, url);
   if (path === "/occupancy/at" && request.method === "GET") return handleOccupancyAt(request, env, url);
+  if (path === "/occupancy/log" && request.method === "GET") {
+    // Public on purpose (like the job log on the public branch occ was): the usage page's "Occupancy job".
+    const day = String(url.searchParams.get("date") || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new HttpError(400, "Add ?date=YYYY-MM-DD");
+    let text = "";
+    if (env.DB) { try { text = await occLogText(env.DB, day); } catch (e) { if (!/no such table/.test(e.message)) throw e; } }
+    return new Response(text, { status: text ? 200 : 404, headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", ...corsHeaders(request) } });
+  }
   if (path === "/admin/usage" && request.method === "GET") return handleUsage(request, env);
   if (path === "/admin/settings" && (request.method === "GET" || request.method === "POST")) return handleSettings(request, env);
   if (path === "/admin/users" && (request.method === "GET" || request.method === "POST")) return handleUsers(request, env);
@@ -3977,6 +4281,7 @@ async function route(request, env) {
   if (path === "/ndw-sites" && request.method === "POST") return handleNdwSites(request, env);
   if (path === "/extra-sites" && request.method === "POST") return handleExtraSites(request, env);
   if (path === "/places" && request.method === "POST") return handlePlaces(request, env);
+  if (path === "/motorways" && request.method === "POST") return handleMotorways(request, env);
   if (path === "/brands" && request.method === "GET") {
     return json(request, { brands: BRANDS.map(({ key, name, color }) => ({ key, name, color })) });
   }
@@ -4143,14 +4448,13 @@ async function route(request, env) {
 // (owned by RemcoNLD, installed on this repo only, permission Actions: read and write) with GH_APP_ID
 // (variable) and GH_APP_KEY (secret: the App's .pem key), and gets a one-hour installation token.
 // Nothing here expires: the App key is valid until it's deleted on GitHub (App > Credentials > Key pairs).
-//   Portugal live (pt-live.yml) and France live (fr-live.yml, while the frLive setting is on): every tick.
-//   Road closures (closures.yml): started once data/closures.json is older than the interval set on the
-//   usage page (checked every 15 minutes). A started run always updates (FORCE), so the timer decides.
-// KV "timer": the state shown on the usage page, written only when it changes, plus when closures last
-// started (at most a few writes a day). GET/POST /admin/timer shows it / checks the App now.
+//   Portugal live and France live (since 0.21.0 in the Worker or the fallback runner): the snapshot's age only.
+//   Road closures, Germany index, Portugal index (since 0.23.0 in the Worker's hourly tick or the fallback runner):
+//   when the file was made. Since GitHub flagged the account (28 Nov 2026) the App can start nothing; occupancy.yml
+//   (the fallback) is still started when the Worker can't run the jobs, for when GitHub works again.
+// KV "timer": the state shown on the usage page, written only when it changes (at most a few writes a day). GET/POST /admin/timer shows it / checks the App now.
 const GH_REPO = "RemcoNLD/apps";
 const GH_API = "https://api.github.com";
-const CLOSURES_RAW = `https://raw.githubusercontent.com/${GH_REPO}/main/data/closures.json`;
 const gh = { pem: null, key: null, installId: null, token: null, tokenExp: 0 };
 
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -4238,30 +4542,6 @@ async function startWorkflow(env, file) {
   if (r.status === 401) { gh.token = null; throw new Error("GitHub refused the installation token; trying again next time"); }
   if (!r.ok) throw new Error(`GitHub ${r.status} starting ${file}: ${r.data?.message || "no message"}`);
 }
-// Hours since data/closures.json was made, from its first bytes ("generatedAt" comes first).
-// No Range request: GitHub gzips the file, so a byte range is a cut-off gzip stream ("Gzip compressed
-// stream ended prematurely", 18-23 Nov 2026). Instead the whole file is asked and only the start read.
-async function closuresAgeH() {
-  countCall("GitHub raw");
-  const res = await fetch(CLOSURES_RAW, { cf: { cacheTtl: 0 } });
-  if (!res.ok) throw new Error(`closures.json: ${res.status}`);
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let head = "";
-  try {
-    while (head.length < 4000) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      head += dec.decode(value, { stream: true });
-      if (/"generatedAt"\s*:\s*"[^"]+"/.test(head)) break;
-    }
-  } finally {
-    reader.cancel().catch(() => {});
-  }
-  const m = /"generatedAt"\s*:\s*"([^"]+)"/.exec(head);
-  if (!m) throw new Error("closures.json has no generatedAt");
-  return (Date.now() - Date.parse(m[1])) / 36e5;
-}
 async function loadTimer(env) {
   try { return JSON.parse((await kvGet(env, "timer")) || "{}"); } catch (_) { return {}; }
 }
@@ -4276,33 +4556,74 @@ function noteJob(state, job, ok, msg) {
   state[job] = { ...prev, ok, msg, since: changed ? now : prev.since || now };
   return changed;
 }
-const TIMER_JOBS = { pt: "Portugal live", fr: "France live", closures: "Road closures", occ: "Occupancy" };
+const TIMER_JOBS = { pt: "Portugal live", fr: "France live", closures: "Road closures", deindex: "Germany index", ptindex: "Portugal index", occ: "Occupancy", runners: "Occupancy runners", fold: "Nightly fold" };
+// Worker 0.22.0: whoever runs the occupancy job (the Worker, or the fallback on GitHub or the Synology) writes a
+// heartbeat in D1; all silent this long = an incident. The fold runs once a night; none for this long = an incident.
+const RUNNERS_SILENT_MIN = 15;
+const FOLD_LATE_H = 30;
+const hmAms = (t) => new Date(t).toLocaleString("en-GB", { timeZone: "Europe/Amsterdam", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+// The two job rows from D1. Messages stay the same while nothing changes, so the timer state (KV) is written
+// only when a row flips, not every tick.
+// 0.23.0: road closures and the indexes. Failing when a file is older than the fallback's limit (closures 2× the
+// interval, indexes 8 days) plus a margin for the hourly tick and the fallback's own start: closures + 1 h, indexes + 1 day.
+const closuresHours = (env) => { const h = Number(setting(env, "closuresHours")); return [6, 12, 24, 48].includes(h) ? h : 12; };
+const dayAms = (t) => new Date(t).toLocaleString("en-GB", { timeZone: "Europe/Amsterdam", weekday: "short", day: "numeric", month: "short" });
+function filesWatch(st, hours, now = Date.now()) {
+  const out = {};
+  for (const job of Object.keys(FILE_JOBS)) {
+    const j = st.jobs[job];
+    const by = j.from === "d1" ? (j.runner === "cloudflare" ? "in the Worker" : `by the fallback (${j.runner || "?"})`) : j.from === "asset" ? "repo copy, no run yet" : "";
+    const limitH = jobLateH(job, hours) + (job === "closures" ? 1 : 24);
+    const every = job === "closures" ? `every ${hours} h` : "weekly";
+    const made = j.at ? (job === "closures" ? hmAms(j.at) : dayAms(j.at)) : null;
+    const lastTry = j.run && !j.run.ok ? `; last try ${hmAms(j.run.at)}: ${j.run.msg}` : "";
+    if (!made) out[job] = [false, `no file yet${lastTry}`];
+    else if (j.ageH <= limitH) out[job] = [true, `${job === "closures" ? "" : `built ${made}, `}${by}, ${every}`];
+    else out[job] = [false, `made ${made}, ${by}, older than ${limitH >= 48 ? `${Math.round(limitH / 24)} days` : `${limitH} h`}${lastTry}`];
+  }
+  return out;
+}
+function occWatch(st, now = Date.now()) {
+  const out = {};
+  const last = st.newest ? st.runners[st.newest] : null;
+  if (!st.newestAt) out.runners = [false, "no heartbeat from any runner yet"];
+  else if (st.silentMin <= RUNNERS_SILENT_MIN) out.runners = [true, st.newest === "cloudflare" ? "the Worker runs the job" : `the fallback runs the job (${st.newest})`];
+  else out.runners = [false, `every runner silent since ${hmAms(st.newestAt)} (last: ${st.newest}${last?.readings != null ? `, ${last.readings} readings` : ""})`];
+  const f = st.fold, at = Date.parse(f?.last?.at || "");
+  if (!f || !Number.isFinite(at)) out.fold = [true, "waiting for the first fold"];
+  else if (now - at <= FOLD_LATE_H * 3600000) out.fold = [true, `ran in the last ${FOLD_LATE_H} h`];
+  else out.fold = [false, `no fold since ${hmAms(at)} (last folded day ${f.lastDate || "?"}); the days stay in the tiles meanwhile`];
+  return out;
+}
 async function runTimer(env, at = Date.now()) {
   await loadSettings(env);
   const state = await loadTimer(env);
   const msgs = [];
   let save = false;
-  try {
-    await startWorkflow(env, "pt-live.yml");
-    save = noteJob(state, "pt", true, "starts every 5 minutes") || save;
-  } catch (e) {
-    save = noteJob(state, "pt", false, e.message) || save;
-    console.log("Timer: Portugal live", e.message);
-  }
-  if (setting(env, "frLive")) {
+  // 0.21.0: Portugal and France live are made in the Worker (liveTick, Workers Paid) or by the fallback runner,
+  // which occupancy.yml starts below; the GitHub jobs pt-live.yml and fr-live.yml are gone. The state shows
+  // the snapshot's age, so the usage page's timer card and its alert still say when it stops.
+  for (const [job, cc, on] of [["pt", "PT", true], ["fr", "FR", setting(env, "frLive")]]) {
+    if (!on) continue;
+    let ok = false, msg = "";
     try {
-      await startWorkflow(env, "fr-live.yml");
-      save = noteJob(state, "fr", true, "starts every 5 minutes") || save;
-    } catch (e) {
-      save = noteJob(state, "fr", false, e.message) || save;
-      console.log("Timer: France live", e.message);
-    }
+      const d = env.DB ? await liveGet(env.DB, cc) : null;
+      const t = Date.parse(d?.pub || d?.at || "");
+      const age = Number.isFinite(t) ? (Date.now() - t) / 60000 : null;
+      ok = age != null && age <= 20;
+      msg = age == null ? "no snapshot yet" : ok ? `${occInWorker(env) ? "in the Worker" : `by the fallback (${d.runner || "github"})`}, every 5 minutes`
+        : `snapshot ${Math.round(age)} min old`;
+    } catch (e) { msg = /no such table/.test(e.message) ? "no snapshot yet" : e.message; }
+    save = noteJob(state, job, ok, msg) || save;
   }
   // Occupancy through the day: one reading per 5 minutes (since 0.14.0; the job's own schedule is the
   // backup, and the job itself reads a source less often while it rate-limits, see its pace.json).
   // Setting "Occupancy: fastest interval" above 5: only on the ticks that fit (e.g. :00, :15, :30, :45).
   const occEvery = occEveryMin(env);
-  if (setting(env, "occupancy") && Math.floor(new Date(at).getUTCMinutes() / 5) % (occEvery / 5 | 0 || 1) === 0) {
+  if (setting(env, "occupancy") && Math.floor(new Date(at).getUTCMinutes() / 5) % (occEvery / 5 | 0 || 1) === 0 && occInWorker(env)) {
+    // 0.20.0: Workers Paid and a D1 binding: the job runs here (scheduled() starts it), not on GitHub.
+    save = noteJob(state, "occ", true, `in the Worker, every ${occEvery} minutes`) || save;
+  } else if (setting(env, "occupancy") && Math.floor(new Date(at).getUTCMinutes() / 5) % (occEvery / 5 | 0 || 1) === 0) {
     try {
       await startWorkflow(env, "occupancy.yml");
       save = noteJob(state, "occ", true, `starts every ${occEvery} minutes`) || save;
@@ -4311,23 +4632,19 @@ async function runTimer(env, at = Date.now()) {
       console.log("Timer: Occupancy", e.message);
     }
   }
-  if (new Date(at).getUTCMinutes() % 15 < 5) {
+  // Worker 0.22.0: are the runners alive, did the fold run? (D1, one read; the fallback writes there too.)
+  if (setting(env, "occupancy") && env.DB) {
     try {
-      const h = Number(setting(env, "closuresHours"));
-      const hours = [6, 12, 24, 48].includes(h) ? h : 12;
-      const age = await closuresAgeH();
-      const startedAgoMin = (Date.now() - Date.parse(state.closures?.startedAt || 0)) / 60000;
-      // 15 minutes early is fine; never twice within 45 minutes (the run takes a few minutes to commit).
-      if (age >= hours - 0.25 && startedAgoMin > 45) {
-        await startWorkflow(env, "closures.yml");
-        state.closures = { ...(state.closures || {}), startedAt: new Date().toISOString() };
-        save = true;
-      }
-      save = noteJob(state, "closures", true, `every ${hours} h`) || save;
-    } catch (e) {
-      save = noteJob(state, "closures", false, e.message) || save;
-      console.log("Timer: Road closures", e.message);
-    }
+      for (const [job, [ok, msg]] of Object.entries(occWatch(await occStatus(env.DB, at), at))) save = noteJob(state, job, ok, msg) || save;
+    } catch (e) { console.log("Timer: occupancy runners", e.message); }
+  }
+  // 0.23.0: road closures and the weekly indexes are made by the Worker's hourly Cron Trigger (or the fallback
+  // runner); the timer only reports how old each file is. The messages name the time a file was made, not its age,
+  // so they stay the same between runs and KV "timer" is written only when a row flips.
+  try {
+    for (const [job, [ok, msg]] of Object.entries(filesWatch(await filesInfo(env, at), closuresHours(env), at))) save = noteJob(state, job, ok, msg) || save;
+  } catch (e) { console.log("Timer: files", e.message); }
+  if (new Date(at).getUTCMinutes() % 15 < 5) {
     // Failed GitHub runs (also ones the timer didn't start: deploys, pushes, GitHub's own schedule).
     try { save = (await checkWorkflowRuns(env, state)) || save; }
     catch (e) { console.log("Timer: workflow runs", e.message); }
@@ -4347,7 +4664,12 @@ async function runTimer(env, at = Date.now()) {
 async function handleTimer(request, env) {
   checkAdmin(request, env);
   const state = await loadTimer(env);
-  if (request.method === "GET") return json(request, { state, appId: env.GH_APP_ID || null, keySet: !!env.GH_APP_KEY });
+  if (request.method === "GET") {
+    // 0.22.0: the occupancy runners' heartbeats and the last fold, straight from D1, for the usage page.
+    let occ = null;
+    if (env.DB) { try { occ = { ...(await occStatus(env.DB)), silentLimitMin: RUNNERS_SILENT_MIN, foldLateH: FOLD_LATE_H, inWorker: occInWorker(env) }; } catch (e) { occ = { error: e.message }; } }
+    return json(request, { state, appId: env.GH_APP_ID || null, keySet: !!env.GH_APP_KEY, occ });
+  }
   const steps = [];
   try {
     gh.token = null; // a real check: sign in again
@@ -4356,10 +4678,8 @@ async function handleTimer(request, env) {
     const r = await ghCall(`/repos/${GH_REPO}/actions/workflows?per_page=50`, token);
     if (!r.ok) throw new Error(`The App can’t see the workflows (GitHub ${r.status}): give it Actions: Read and write`);
     const files = (r.data.workflows || []).map((w) => w.path.split("/").pop());
-    for (const f of ["pt-live.yml", "fr-live.yml", "closures.yml", "occupancy.yml"]) {
-      if (!files.includes(f)) throw new Error(`${f} isn’t in the repo`);
-    }
-    steps.push("It can see Portugal live, France live, Road closures and Occupancy");
+    if (!files.includes("occupancy.yml")) throw new Error("occupancy.yml isn’t in the repo");
+    steps.push("It can see Occupancy (the fallback runner: occupancy, France and Portugal live, road closures and the indexes)");
     return json(request, { ok: true, steps, state });
   } catch (e) {
     return json(request, { ok: false, steps, error: e.message, state });
@@ -4375,7 +4695,7 @@ async function handleTimer(request, env) {
 //   KV "alerts":     {defaults: {general, limit, service, job}, rules: {<target key>: partial rule}}
 //   KV "alerts-log": {started, open: {<target key>: incident}, log: [closed incidents, newest first]}
 // Target keys: limit:<source> (daily limits), svc:<service> / api:<endpoint> (service health),
-// job:pt|fr|closures (timer jobs), ors (route service notice), gh:<workflow name> (GitHub jobs).
+// job:pt|fr|closures|occ|runners|fold (timer jobs), ors (route service notice), gh:<workflow name> (GitHub jobs).
 const ALERT_TZ = "Europe/Amsterdam";
 const ALERT_DEFAULTS = {
   general: { remindMin: 30, resolveChecks: 2, reopenMin: 30, quietOn: true, quietFrom: 23, quietTo: 7 },
@@ -4394,11 +4714,12 @@ const ALERT_FIELDS = {
 const ALERT_NAMES = {
   "api:/plan": "Plan a route", "api:/alternatives": "Compare routes", "api:/status": "Live status",
   "api:/fr-status": "Live status France (old)", "api:/be-status": "Belgium: sites", "api:/be-evse": "Belgium: one stall",
-  "api:/geocode": "Address search", "api:/detours": "Detour minutes", "api:/places": "Place names", "api:/ndw-sites": "Extra NL chargers",
+  "api:/geocode": "Address search", "api:/detours": "Detour minutes", "api:/places": "Place names", "api:/motorways": "Motorway next to a charger", "api:/ndw-sites": "Extra NL chargers",
   "api:/extra-sites": "Extra chargers BE, FR, PT, DE", "svc:NDW": "NDW live status (NL)", "svc:Open Charge Map": "Open Charge Map",
   "svc:MobiData BW": "MobiData BW live status (DE)", "svc:E-Control": "E-Control live status (AT)", "svc:Nominatim": "Nominatim (backup search)",
   "api:/where": "Street and town", "svc:Routing": "openrouteservice: routes", "svc:Geocoder": "openrouteservice: addresses",
-  "svc:Matrix": "openrouteservice: detours", "job:pt": "Portugal live", "job:fr": "France live", "job:closures": "Road closures", "job:occ": "Occupancy",
+  "svc:Matrix": "openrouteservice: detours", "job:pt": "Portugal live", "job:fr": "France live", "job:closures": "Road closures", "job:deindex": "Germany index", "job:ptindex": "Portugal index", "job:occ": "Occupancy",
+  "job:runners": "Occupancy runners", "job:fold": "Nightly fold", "api:/nearby": "Chargers near the destination",
   ors: "Route service notice",
 };
 const LIMIT_TARGETS = [
@@ -4567,7 +4888,8 @@ function evaluateAlerts(env, cfg, data, timerState, health, now, all = false) {
   };
   for (const [k, name] of Object.entries(TIMER_JOBS)) {
     if (k === "fr" && !setting(env, "frLive")) continue;
-    if (k === "occ" && !setting(env, "occupancy")) continue;
+    if (["occ", "runners", "fold"].includes(k) && !setting(env, "occupancy")) continue;
+    if (["runners", "fold", "deindex", "ptindex"].includes(k) && (!env.DB || !timerState[k])) continue;
     const j = timerState[k];
     job(`job:${k}`, j?.ok === false, String(j?.msg || "Unknown error").slice(0, 180), j ? (j.ok ? `OK: ${j.msg || ""}` : `failing: ${j.msg || ""}`) : "no tick yet");
   }
@@ -4898,11 +5220,136 @@ async function checkWorkflowRuns(env, state) {
   return changed;
 }
 
+// ---------------------------------------------------------------- occupancy job in the Worker (0.20.0)
+// Runs on the Cron Trigger when the occupancy setting is on, Workers Paid is active (setting "Workers Paid
+// until": a run needs far more than the free plan's 10 ms of CPU) and D1 is bound. Otherwise the timer still
+// starts the GitHub job occupancy.yml as before (when GitHub runs it).
+const occInWorker = (env) => !!env.DB && isPaid(env);
+// The raw index files (data/fr-fast-sites.json, data/pt-fast-sites.json) for the live job and the occupancy job,
+// kept an hour per Worker copy.
+const rawIndex = {};
+async function rawIndexOf(url) {
+  const r = rawIndex[url];
+  if (r && Date.now() - r.at < 3600 * 1000) return r.data;
+  const res = await assetOrFetch(url, { cf: { cacheTtl: 3600 } });
+  if (!res.ok) throw new Error(`index ${url.split("/").pop()}: HTTP ${res.status}`);
+  const data = await res.json();
+  rawIndex[url] = { at: Date.now(), data };
+  return data;
+}
+// 0.21.0: one tick = France and Portugal live first (src/live-job.js), then the occupancy job with those fresh
+// snapshots (and, once a night, the fold). Only with Workers Paid and D1; otherwise the fallback runner.
+async function occTick(env, at = Date.now()) {
+  await loadSettings(env);
+  if (!occInWorker(env)) return;
+  const frOn = !!setting(env, "frLive");
+  let liveInfo = null;
+  try {
+    liveInfo = await runLive(env, { fr: frOn, frIndex: () => rawIndexOf(FR_INDEX_URL), ptIndex: () => rawIndexOf(PT_INDEX_URL) });
+    for (const cc of ["FR", "PT"]) if (liveInfo[cc] && !liveInfo[cc].ok) console.log(`${cc} live failed:`, liveInfo[cc].error);
+    frSnapState = ptSnapState = null; // this copy reads the new rows at once
+  } catch (e) { console.log("Live job", e.message); }
+  if (!setting(env, "occupancy")) return;
+  const every = occEveryMin(env);
+  if (Math.floor(new Date(at).getUTCMinutes() / 5) % (every / 5 | 0 || 1) !== 0) return;
+  const keys = occBrands(env);
+  const r = await runOccupancy(env, {
+    brands: keys.map((k) => ({ key: k, live: new RegExp(BRAND[k].live.source, "i"), evse: new RegExp(BRAND[k].evse.source, "i") })),
+    keepDays: OCC_KEEP_DAYS, everyMin: every, tick: at, atPart: (part) => occAtPart(env, part), liveInfo,
+    live: async () => ({
+      fr: frOn ? { snap: await liveGet(env.DB, "FR").catch(() => null), idx: await rawIndexOf(FR_INDEX_URL).catch(() => null) } : null,
+      pt: { snap: await liveGet(env.DB, "PT").catch(() => null), idx: await rawIndexOf(PT_INDEX_URL).catch(() => null) },
+      frOff: !frOn,
+    }),
+  });
+  if (r.skipped) console.log("Occupancy job skipped:", r.skipped);
+}
+
+// ---------------------------------------------------------------- road closures and indexes in the Worker (0.23.0)
+// The hourly Cron Trigger (FILES_CRON, wrangler.toml; an hourly schedule may use 15 minutes of CPU) runs at most one
+// due job per tick (src/files-job.js): road closures after the usage page's interval, the Germany and Portugal
+// indexes weekly. Only with Workers Paid and D1 (a run takes seconds of CPU); otherwise the fallback runner
+// (tools/occ-fallback.py) makes them when they are late. Readers take the D1 row, else the static asset.
+const FILES_CRON = "47 * * * *";
+const FILE_MEMO_MS = 10 * 60 * 1000;
+const fileMemo = {};
+async function fileBody(name) {
+  const m = fileMemo[name];
+  if (m && Date.now() - m.at < FILE_MEMO_MS) return m.body;
+  let body = null;
+  if (ENV_NOW?.DB) { try { body = (await fileGet(ENV_NOW.DB, name))?.body || null; } catch (e) { if (!/no such table/.test(e.message)) console.log("files", name, e.message); } }
+  fileMemo[name] = { at: Date.now(), body };
+  return body;
+}
+async function assetText(name) {
+  if (!ENV_NOW?.ASSETS) return null;
+  const res = await ENV_NOW.ASSETS.fetch(new Request(`https://assets.local/${name}`));
+  return res.ok ? res.text() : null;
+}
+// When the static asset was made (built / generatedAt), kept six hours per Worker copy.
+const assetAtMemo = {};
+async function assetAt(name) {
+  const m = assetAtMemo[name];
+  if (m && Date.now() - m.at < 6 * 3600 * 1000) return m.t;
+  let t = null;
+  try { const d = JSON.parse((await assetText(name)) || "null"); t = Date.parse(d?.generatedAt || d?.built || "") || null; } catch (_) {}
+  assetAtMemo[name] = { at: Date.now(), t };
+  return t;
+}
+async function closuresBody(env) {
+  return (await fileBody(FILE_JOBS.closures.name)) || (await assetText(FILE_JOBS.closures.name));
+}
+async function filesInfo(env, at = Date.now()) {
+  if (!env.DB) return filesStatus({ prepare: () => { throw new Error("no such table"); } }, assetAt, at);
+  return filesStatus(env.DB, assetAt, at);
+}
+function allBrands() {
+  return BRANDS.map((b) => ({ key: b.key, live: new RegExp(b.live.source, "i"), evse: new RegExp(b.evse.source, "i") }));
+}
+async function filesRun(env, at, force = null) {
+  const r = await runFiles(env, { closuresHours: closuresHours(env), brands: allBrands(), assetAt, now: at, force,
+    assetJson: async (name) => JSON.parse((await assetText(name)) || "null") });
+  if (r.ok) { // this copy reads the new file at once; other copies within their cache times (10 min, indexes 24 h)
+    delete fileMemo[FILE_JOBS[r.job].name];
+    if (r.job === "deindex") deIndexState = null;
+    if (r.job === "ptindex") { ptIndexState = null; for (const k of Object.keys(rawIndex)) delete rawIndex[k]; }
+  }
+  return r;
+}
+async function filesTick(env, at = Date.now()) {
+  await loadSettings(env);
+  if (!occInWorker(env)) return;
+  const r = await filesRun(env, at);
+  console.log("Files:", JSON.stringify(r));
+}
+// GET: when each file was made and by whom, the last attempt per job. POST {job}: run it now and wait for it.
+async function handleFiles(request, env) {
+  checkAdmin(request, env);
+  await loadSettings(env);
+  if (request.method === "POST") {
+    if (!env.DB) throw new HttpError(400, "No D1 database bound to the Worker");
+    const { job } = await request.json().catch(() => ({}));
+    if (!FILE_JOBS[job]) throw new HttpError(400, `job must be one of ${Object.keys(FILE_JOBS).join(", ")}`);
+    const st = await filesInfo(env);
+    if (st.busy) throw new HttpError(409, `A run is busy (${st.busy.job}, started ${hmAms(st.busy.at)} by ${st.busy.runner})`);
+    const r = await filesRun(env, Date.now(), job);
+    return json(request, { result: r, ...(await filesInfo(env)), hours: closuresHours(env), inWorker: occInWorker(env), lockMin: FILES_LOCK_MIN });
+  }
+  return json(request, { ...(await filesInfo(env)), hours: closuresHours(env), inWorker: occInWorker(env), lockMin: FILES_LOCK_MIN,
+    late: Object.fromEntries(Object.keys(FILE_JOBS).map((j) => [j, jobLateH(j, closuresHours(env))])) });
+}
+
 export default {
-  // Cron Trigger (wrangler.toml): starts the GitHub jobs, see "timer" above.
+  // Cron Triggers (wrangler.toml): every 5 minutes the timer and the occupancy job; once an hour (FILES_CRON) road
+  // closures and the indexes.
   async scheduled(event, env, ctx) {
     ENV_NOW = env;
-    ctx.waitUntil(runTimer(env, event.scheduledTime).catch((e) => console.log("Timer", e.message)));
+    if (event.cron === FILES_CRON) {
+      ctx.waitUntil(filesTick(env, event.scheduledTime).catch((e) => logError(env, { kind: "cron", path: "files", msg: e?.message || String(e), detail: e?.stack })));
+      return;
+    }
+    ctx.waitUntil(runTimer(env, event.scheduledTime).catch((e) => logError(env, { kind: "cron", path: "timer", msg: e?.message || String(e), detail: e?.stack })));
+    ctx.waitUntil(occTick(env, event.scheduledTime).catch((e) => logError(env, { kind: "cron", path: "occupancy", msg: e?.message || String(e), detail: e?.stack })));
   },
   async fetch(request, env, ctx) {
     ENV_NOW = env; // the same for every request of this Worker copy
@@ -4912,17 +5359,28 @@ export default {
     const path0 = new URL(request.url).pathname;
     const urgent = /^\/(plan|alternatives)/.test(path0);
     // Time per endpoint that matters for the driver (QoS): from the request to the answer.
-    const timed = /^\/(plan|alternatives|status|fr-status|be-status|be-evse|geocode|detours|places|ndw-sites|extra-sites|where)$/.test(path0) && request.method !== "OPTIONS";
+    const timed = /^\/(plan|alternatives|status|fr-status|be-status|be-evse|geocode|detours|places|motorways|ndw-sites|extra-sites|where|nearby)$/.test(path0) && request.method !== "OPTIONS";
     const t0 = Date.now();
     try {
       const res = await route(request, env);
       if (timed) noteQos(`api:${path0}`, Date.now() - t0, res.status < 500, res.status);
+      if (res.status >= 500) ctx?.waitUntil?.(logError(env, { ...reqInfo(request), kind: "answer", status: res.status, msg: `answered ${res.status}` }));
       return res;
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (timed) noteQos(`api:${path0}`, Date.now() - t0, status < 500 && status !== 429 ? true : false, status);
-      console.log("Error", status, e.message);
-      return json(request, e.reason ? { error: e.message, reason: e.reason, ...(e.extra || {}) } : { error: e.message }, status);
+      // 0.24.0: always a message (an error without one read as "The server answered 500" in the app), and the
+      // stack in the log for anything unexpected.
+      const msg = e?.message || e?.name || String(e) || "Internal error";
+      if (status >= 500) {
+        const info = reqInfo(request);
+        ctx?.waitUntil?.(logError(env, { ...info, kind: e instanceof HttpError ? "request" : "exception", status, msg, detail: e instanceof HttpError ? "" : e?.stack || "" }));
+        // The ray goes back with the error: the app shows it, so a screenshot leads to the log line and the err_log row.
+        const body = e.reason ? { error: msg, reason: e.reason, ...(e.extra || {}) } : { error: msg };
+        return json(request, { ...body, ray: info.ray || null }, status);
+      }
+      console.log("Error", status, path0, msg);
+      return json(request, e.reason ? { error: msg, reason: e.reason, ...(e.extra || {}) } : { error: msg }, status);
     } finally {
       // A failure is saved after a minute instead of two, so the alerts see it sooner.
       const failFlush = usage.failed && Date.now() - usage.lastFlush > 60 * 1000;

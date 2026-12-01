@@ -87,7 +87,7 @@ import urllib.request
 import urllib.parse
 from zoneinfo import ZoneInfo
 
-WORKER = "https://ionity.remco-dv.workers.dev"
+WORKER = "https://evailability.remco-dv.workers.dev"
 NDW = "https://dotnl.ndw.nu/api/rest/geojson/dynamic-road-status/charge-point-data/v1/features"
 NL_BOX = (3.3, 50.7, 7.3, 53.6)          # lon/lat of the Netherlands, generously
 NDW_MAX = 1000                            # NDW answers at most this many features per call
@@ -118,7 +118,7 @@ RECENT_H = 6
 TRIES = 4                                 # attempts per call (the first plus 3 retries)
 LONG_RA_S = 60                            # a Retry-After longer than this: stop the source for the run
 RETRY = {"NDW": (1, 40), "OCPDB": (5, 60), "E-Control": (2, 20), "NDW file": (3, 30)}  # first wait (s, doubles), waiting budget per run
-OCPDB_GAP_S = 2                           # between OCPDB calls (one per brand)
+OCPDB_GAP_S = 10                          # between OCPDB calls (one per brand); 2 until 30 Nov (Worker 0.27.0), see src/occ-job.js
 NDW_FILE = "https://opendata.ndw.nu/charging_point_locations.geojson.gz"
 NDW_FILE_EVERY_H = 6                      # compare the file with box reads this often (28 Nov 2026)
 NDW_FILE_FRESH_MIN = 15                   # the file's newest last_updated must be at most this old
@@ -213,7 +213,7 @@ class Source:
     def _bad(self, e):
         k = short_err(e)
         self.errs[k] = self.errs.get(k, 0) + 1
-        stamp = f"{datetime.datetime.now(datetime.timezone.utc):%H:%M:%S} {k}"
+        stamp = f"{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%M:%SZ} {k}"  # full UTC time (Worker 0.27.0)
         self.first_bad = self.first_bad or stamp
         self.last_bad = stamp
 
@@ -813,12 +813,12 @@ class Pacer:
         until, last = self._t(r.get("until") or ""), self._t(r.get("last") or "")
         if until and (until - self.now).total_seconds() > PAUSE_SLACK_S:
             log(f"{src}: paused until {r['until']} (rate limited), every {r['every']} min")
-            self.why[src] = f"paused until {r['until'][11:16]}"
+            self.why[src] = f"paused until {r['until']}"
             return False
         if last and (self.now - last).total_seconds() < (r["every"] - 2) * 60:
             nxt = self._iso(last + datetime.timedelta(minutes=r["every"]))
             log(f"{src}: read every {r['every']} min for now, next after {nxt}")
-            self.why[src] = f"every {r['every']} min, next {nxt[11:16]}"
+            self.why[src] = f"every {r['every']} min, next {nxt}"
             return False
         return True
 
@@ -892,10 +892,14 @@ HOLD_DAYS = 30  # a day not yet archived stays in the tiles this long at most (o
 
 
 def folded_days(state):
-    """Dates already archived on branch occ-archive (tools/occ-profile.py, 28 Nov 2026): only those may
-    leave the tiles and the run log ("gooi geen data weg", Remco)."""
+    """Dates already archived (tools/occ-profile.py, 28 Nov 2026; since 0.21.0 in D1 table occ_days, by the Worker
+    or tools/occ-fallback.py): only those may leave the tiles and the run log ("gooi geen data weg", Remco).
+    Since 0.21.0 only a profile kept in D1 (store "d1") counts: the old one's archive sits on GitHub."""
     try:
-        return set(json.load(open(os.path.join(state, "profile.json"))).get("folded") or [])
+        doc = json.load(open(os.path.join(state, "profile.json")))
+        if doc.get("store") != "d1" and os.environ.get("OCC_RUNNER"):
+            return set()
+        return set(doc.get("folded") or [])
     except Exception:
         return set()
 
@@ -1215,11 +1219,12 @@ def main():
         if r.get("every"):
             e["every"] = r["every"]
         if r.get("until") and pacer._t(r["until"]) and pacer._t(r["until"]) > now:
-            e["until"] = r["until"][11:16]
+            e["until"] = r["until"]
         e.update({k: v for k, v in extra.items() if v is not None})
         return e
     nl_of = sum(1 for v in (nl.get("sites") or {}).values() if v[0] in followed)
-    line = {"t": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "secs": secs,
+    runner = os.environ.get("OCC_RUNNER") or "github"  # tools/occ-fallback.py: github or synology (0.21.0)
+    line = {"t": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "secs": secs, "runner": runner,
             "NDW file": entry("NDW file", file_due, SRC["NDW file"], nl_count if nl_mode == "file" else 0, nl_of if nl_mode == "file" else None,
                               **({k: file_info.get(k) for k in ("bytes", "features", "ageMin", "error")} if file_info else {})),
             "NDW": entry("NDW", nl_due, SRC["NDW"], (compare or {}).get("same") if compare else nl_count, (compare or {}).get("compared") if compare else nl_of,
@@ -1231,7 +1236,7 @@ def main():
             "PT": {"due": 1, "read": len(pt), **({"why": NOTES["PT"]} if "PT" in NOTES else {})}}
     write_runlog(state, now, line, keep_days, folded)
 
-    meta = {"at": stamp, "secs": secs, "brands": brand_sig, "keepDays": keep_days,
+    meta = {"at": stamp, "secs": secs, "runner": runner, "brands": brand_sig, "keepDays": keep_days,
             "readings": {"NL": nl_count, "FR": len(fr), "PT": len(pt),
                          "DE": sum(1 for i, _ in de.values() if i["cc"] == "DE"),
                          "AT": len(at) + sum(1 for i, _ in de.values() if i["cc"] == "AT")}, "ndwCalls": PACE.calls,

@@ -14,3 +14,6 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # 1 Dec 2026: the action's default wrangler (3.x) refuses a D1 binding without an id and
+          # doesn't know [assets]/[observability]; use wrangler 4, as on the laptop.
+          wranglerVersion: "4"

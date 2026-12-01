@@ -23,9 +23,11 @@ not_found_handling = "none"
 
 # 0.20.0: the occupancy job's data (src/occ-job.js): tiles, run log, pace. Made by wrangler at the first deploy
 # (no database_id needed with wrangler 4); the tables are made by the Worker itself.
+# 1 Dec 2026: the id is set anyway, so every wrangler version (also the GitHub deploy) finds the same database.
 [[d1_databases]]
 binding = "DB"
 database_name = "evailability-occ"
+database_id = "50201235-d9d3-4a76-b860-d1b98b08fe21"
 
 # 0.24.0 (29 Nov 2026, Remco: "Voeg nog maar wel even die workers log toe"): Workers Logs, kept by Cloudflare
 # (dashboard → Workers → evailability → Observability; Paid: 20 million events a month, 7 days; Free: 200,000 a day,

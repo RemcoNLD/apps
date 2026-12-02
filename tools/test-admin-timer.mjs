@@ -13,7 +13,10 @@ const src = readFileSync(new URL("../src/evailability-worker.js", import.meta.ur
   .replace("liveInfo = await runLive(", "liveInfo = await (globalThis.__runLive || runLive)(")
   .replace("const r = await runOccupancy(env, {", "const r = await (globalThis.__runOcc || runOccupancy)(env, {")
   .replace("const LIVE_WAIT_MS = 20000;", "const LIVE_WAIT_MS = globalThis.__liveWait || 20000;")
-  + "\nexport { noteJob, timerRows, wakeFallback, occTick };\n";
+  .replace('let c = fresh ? undefined : memoGet("alerts");', 'let c = fresh || globalThis.__noMemo ? undefined : memoGet("alerts");')
+  .replace("let watchLast = 0;", "let watchLast = 0; globalThis.__resetWatch = () => { watchLast = 0; };")
+  .replace("async function notifyAdmin(env, msg, onlyEndpoint) {", "async function notifyAdmin(env, msg, onlyEndpoint) {\n  if (globalThis.__pushes) { globalThis.__pushes.push(msg); return [{ ok: true }]; }")
+  + "\nexport { noteJob, timerRows, wakeFallback, occTick, watchdog };\n";
 globalThis.__liveWait = 150; // read when the module loads
 const tmp = new URL(`../src/.test-admin-timer-${process.pid}.mjs`, import.meta.url);
 writeFileSync(tmp, src);
@@ -38,7 +41,7 @@ function fakeD1() {
 }
 const now = Date.now();
 const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
-const min = 60000, h = 60 * min;
+const min = 60000, h = 60 * min, h_ = h;
 const env = { ADMIN_TOKEN: "pw", ACCESS_SECRET: "s", USAGE: fakeKv(), DB: fakeD1(), GH_APP_ID: "5812399" };
 env.USAGE.m.set("settings", JSON.stringify({ paidUntil: "2026-12-31" }));
 const sql = (q, ...a) => env.DB.db.prepare(q).run(...a);
@@ -151,6 +154,72 @@ check("GitHub fallback (0.30): ready when the App reaches the workflow, even wit
   const after = JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key = 'livelock:PT'").get().body);
   check("occTick: the PT lock is released after the download", after.at.startsWith("1970"), JSON.stringify(after));
   delete globalThis.__runLive; delete globalThis.__runOcc;
+}
+
+// 0.31.0: the watchdog (pushes when the scheduled jobs stop; requests, the hourly cron and /health run it).
+{
+  globalThis.__pushes = []; globalThis.__noMemo = true;
+  const P = globalThis.__pushes;
+  const hbAt = (m) => st("hb:cloudflare", { at: iso(now - m * min), readings: 3356 });
+  env.USAGE.m.set("alerts", JSON.stringify({ defaults: { general: { quietOn: false } } }));
+  hbAt(3);
+  let h = await W.watchdog(env, "test", now);
+  check("watchdog: heartbeat 3 min old → healthy, no push, nothing written", h.ok && !P.length && !env.USAGE.m.has("watchdog"), JSON.stringify(h));
+  hbAt(35);
+  h = await W.watchdog(env, "a request (/status)", now);
+  const w1 = JSON.parse(env.USAGE.m.get("watchdog") || "null");
+  check("watchdog: 35 min old → push 'scheduled jobs stopped' naming who saw it; KV watchdog written", !h.ok && P.length === 1 && /stopped/.test(P[0].title) && /a request \(\/status\)/.test(P[0].body) && /Open Claude/.test(P[0].body) && w1?.sentAt, JSON.stringify(P[0]));
+  await W.watchdog(env, "test", now + 30 * min);
+  check("watchdog: no second push within 2 h", P.length === 1);
+  await W.watchdog(env, "the hourly cron", now + 2.1 * h_);
+  check("watchdog: a reminder after 2 h ('still stopped')", P.length === 2 && /still stopped/.test(P[1].title), JSON.stringify(P[1]));
+  hbAt(1);
+  await W.watchdog(env, "test", now);
+  check("watchdog: back → push 'running again', KV cleared", P.length === 3 && /running again/.test(P[2].title) && env.USAGE.m.get("watchdog") === "null", JSON.stringify(P[2]));
+  // quiet hours hold it back
+  env.USAGE.m.set("alerts", JSON.stringify({ defaults: { general: { quietOn: true, quietFrom: 0, quietTo: 23 } } }));
+  env.USAGE.m.delete("watchdog");
+  hbAt(40);
+  const quietAt = Date.UTC(2026, 11, 2, 11, 0); // 12:00 Dutch time, inside 00-23
+  st("hb:cloudflare", { at: iso(quietAt - 40 * min), readings: 1 });
+  await W.watchdog(env, "test", quietAt);
+  check("watchdog: quiet hours → no push", P.length === 3);
+  env.USAGE.m.set("alerts", JSON.stringify({ defaults: { general: { quietOn: false } } }));
+  // /health: public, 503 when stopped, 200 when fine
+  hbAt(40);
+  let r = await W.default.fetch(new Request("https://evailability.remco-dv.workers.dev/health"), env, { waitUntil: () => {} });
+  let b = await r.json();
+  check("GET /health (public): 503 with the age when stopped; it pushes too", r.status === 503 && b.ok === false && b.ageMin >= 39 && b.by === "cloudflare" && P.length === 4 && /health check/.test(P[3].body), JSON.stringify(b));
+  hbAt(2);
+  r = await W.default.fetch(new Request("https://evailability.remco-dv.workers.dev/health"), env, { waitUntil: () => {} });
+  b = await r.json();
+  check("GET /health: 200 when the Worker ran 2 min ago (and the all-clear push)", r.status === 200 && b.ok && P.length === 5 && /running again/.test(P[4].title), JSON.stringify(b));
+  const errs = env.DB.db.prepare("SELECT COUNT(*) AS n FROM err_log WHERE msg LIKE 'answered 503%'").get().n;
+  check("a 503 from /health isn't logged as a Worker error", errs === 0);
+  // a request runs the watchdog, at most once per 5 min per Worker copy
+  hbAt(50);
+  const waits = [];
+  globalThis.__resetWatch(); // earlier requests in this test already ran it (once per 5 min)
+  const ctx2 = { waitUntil: (p) => waits.push(p) };
+  await W.default.fetch(new Request("https://evailability.remco-dv.workers.dev/admin/timer", { headers: { Authorization: "Bearer pw" } }), env, ctx2);
+  await Promise.all(waits);
+  const n1 = P.length;
+  await W.default.fetch(new Request("https://evailability.remco-dv.workers.dev/admin/timer", { headers: { Authorization: "Bearer pw" } }), env, ctx2);
+  await Promise.all(waits);
+  check("a request runs the watchdog (push), the next request within 5 min doesn't run it again", n1 === 6 && /a request \(\/admin\/timer\)/.test(P[5].body) && P.length === 6, JSON.stringify(P.slice(5)));
+  // the GitHub fallback woken → one push, not again within the hour
+  const f0 = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (String(url).includes("/dispatches") ? new Response(null, { status: 204 }) : f0(url, init));
+  const sw = {};
+  const lateOs = { runners: { cloudflare: { at: iso(now - 14 * min) }, github: null, synology: null } };
+  await W.wakeFallback(env, sw, lateOs, now);
+  await W.wakeFallback(env, sw, lateOs, now + 5 * min);
+  globalThis.fetch = f0;
+  const gw = P.filter((x) => x.tag === "ghwake");
+  check("wakeFallback: one push 'GitHub fallback started', none on the next start within the hour", gw.length === 1 && /GitHub fallback started/.test(gw[0].title), JSON.stringify(gw));
+  hbAt(3);
+  env.USAGE.m.delete("watchdog");
+  delete globalThis.__pushes;
 }
 
 // files-job.js keeps a failure across a later success.

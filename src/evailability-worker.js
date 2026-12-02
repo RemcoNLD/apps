@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.30.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.31.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -3623,7 +3623,7 @@ async function handleErrors(request, env) {
   return json(request, { errors: rows, hours, keepDays: ERR_KEEP_DAYS });
 }
 
-const PUBLIC_PATHS = new Set(["/", "/unlock", "/service-status", "/self-service", "/request", "/request/status", "/trial/extend", "/contact", "/contact/cancel-delete", "/request/withdraw", "/brands", "/admin/usage", "/admin/settings", "/admin/users", "/admin/timer", "/admin/push", "/admin/alerts", "/closures/schedule", "/closures", "/admin/files", "/admin/routes", "/admin/errors", "/occupancy/config", "/occupancy/at", "/occupancy/log"]);
+const PUBLIC_PATHS = new Set(["/", "/unlock", "/service-status", "/self-service", "/request", "/request/status", "/trial/extend", "/contact", "/contact/cancel-delete", "/request/withdraw", "/brands", "/admin/usage", "/admin/settings", "/admin/users", "/admin/timer", "/admin/push", "/admin/alerts", "/closures/schedule", "/closures", "/health", "/admin/files", "/admin/routes", "/admin/errors", "/occupancy/config", "/occupancy/at", "/occupancy/log"]);
 function elfProef(code) {
   const d = String(code || "").replace(/[\s.\-]/g, "");
   if (!/^\d{9}$/.test(d) || /^0+$/.test(d)) return false;
@@ -4189,6 +4189,7 @@ async function route(request, env) {
       plan: isPaid(env) ? `paid until ${paidUntil(env)}` : "free",
     });
   }
+  if (path === "/health" && request.method === "GET") return handleHealth(request, env);
   if (path === "/geocode" && request.method === "GET") {
     const q = (url.searchParams.get("q") || "").trim();
     if (!q) throw new HttpError(400, "Add ?q=<place>");
@@ -4693,9 +4694,76 @@ async function wakeFallback(env, state, os, at = Date.now()) {
   if (!stale) return false;
   const other = OCC_RUNNERS.filter((r) => r !== "cloudflare").some((r) => { const t = Date.parse(os?.runners?.[r]?.at || ""); return Number.isFinite(t) && at - t < 8 * 60000; });
   if (other) return false; // a fallback already runs it
+  const prev = state.ghWake;
   try { await startWorkflow(env, "occupancy.yml"); state.ghWake = { at: new Date(at).toISOString(), ok: true, msg: `started: the Worker's heartbeat is ${Number.isFinite(hb) ? Math.round((at - hb) / 60000) + " min" : "missing"} old` }; }
   catch (e) { state.ghWake = { at: new Date(at).toISOString(), ok: false, msg: e.message }; console.log("Timer: wake fallback", e.message); }
+  // 0.31.0: one push when the fallback is woken (not again while it keeps being woken within the hour).
+  if (!prev || at - Date.parse(prev.at) > 60 * 60000) {
+    await notifyAdmin(env, { title: state.ghWake.ok ? "EVailability: GitHub fallback started" : "EVailability: couldn’t start the GitHub fallback",
+      body: `${state.ghWake.msg}. The Worker's occupancy job is late; open Claude to investigate.`, tag: "ghwake", url: "admin.html#timer" }).catch(() => {});
+  }
   return true;
+}
+// ---------------------------------------------------------------- watchdog (0.31.0, 2 Dec 2026)
+// Remco: a push when the scheduled jobs stop altogether, "so I can launch Claude to investigate", with GitHub and
+// Cloudflare only (no outside monitor yet). Every push is sent by the 5-minute timer, so when Cloudflare's 5-minute
+// cron stops, nothing would say so. The watchdog runs on everything else that still reaches the Worker:
+//   - any request to the Worker (the app, the usage page), at most once per WATCH_EVERY_MS per Worker copy;
+//   - the hourly cron (FILES_CRON), a separate trigger;
+//   - GET /health (public; ages only, no data): the GitHub fallback workflow calls it at the end of every run and
+//     goes red when it answers 503, so GitHub itself notifies Remco (Actions failure notifications), also when
+//     the Worker can't be reached at all.
+// "Stopped" = the newest heartbeat of the runner that should run the occupancy job (the Worker with Workers Paid,
+// else any runner) is older than WATCH_LATE_MIN. KV "watchdog" {since, sentAt, by} is written only when it pushes
+// (first alert, a reminder every WATCH_REMIND_H, and the all-clear), never per request. Quiet hours of the alerts
+// (usage page) hold the push back; the reminder then comes after them.
+const WATCH_LATE_MIN = 20;
+const WATCH_EVERY_MS = 5 * 60000;
+const WATCH_REMIND_H = 2;
+let watchLast = 0;
+async function jobsHealth(env, at = Date.now()) {
+  const os = env.DB ? await occStatus(env.DB, at) : null;
+  const inWorker = occInWorker(env);
+  const pick = inWorker ? { at: os?.runners?.cloudflare?.at || null, by: "cloudflare" } : { at: os?.newestAt || null, by: os?.newest || null };
+  const t = Date.parse(pick.at || "");
+  const ageMin = Number.isFinite(t) ? Math.round((at - t) / 60000) : null;
+  const on = !!setting(env, "occupancy");
+  return { ok: !on || (ageMin != null && ageMin <= WATCH_LATE_MIN), on, inWorker, last: pick.at, by: pick.by, ageMin, limitMin: WATCH_LATE_MIN,
+    fallback: os ? Object.fromEntries(OCC_RUNNERS.filter((r) => r !== "cloudflare").map((r) => [r, os.runners?.[r]?.at || null])) : null };
+}
+async function watchdog(env, source, at = Date.now()) {
+  if (!env.DB || !env.USAGE) return null;
+  const h = await jobsHealth(env, at);
+  let w = null;
+  try { w = JSON.parse((await kvGet(env, "watchdog")) || "null"); } catch (_) {}
+  const put = async (v) => { try { await env.USAGE.put("watchdog", JSON.stringify(v)); countCall("KV writes"); } catch (e) { console.log("watchdog save", e.message); } };
+  if (h.ok) {
+    if (w?.sentAt) {
+      await notifyAdmin(env, { title: "EVailability: scheduled jobs running again", body: `The last run was ${localWhen(Date.parse(h.last), at)}; the runs had stopped ${localWhen(Date.parse(w.since), at)}. Seen by ${source}.`, tag: "watchdog" }).catch(() => {});
+      await put(null);
+    }
+    return h;
+  }
+  const cfg = await loadAlerts(env);
+  if (isQuiet(alertDefaults(cfg, "general"), at)) return h;
+  if (w?.sentAt && at - Date.parse(w.sentAt) < WATCH_REMIND_H * 3600000) return h;
+  const since = h.last || w?.since || new Date(at).toISOString();
+  const body = h.last ? `The last run was ${localWhen(Date.parse(h.last), at)}, ${fmtDur(at - Date.parse(h.last))} ago. Seen by ${source}. Open Claude to investigate.`
+    : `No heartbeat in D1. Seen by ${source}. Open Claude to investigate.`;
+  await notifyAdmin(env, { title: w?.sentAt ? "EVailability: scheduled jobs still stopped" : "EVailability: scheduled jobs stopped", body, tag: "watchdog", url: "admin.html#timer" }).catch((e) => console.log("watchdog push", e.message));
+  await put({ since, sentAt: new Date(at).toISOString(), by: source });
+  return h;
+}
+function watchFromRequest(env, ctx, path) {
+  const now = Date.now();
+  if (now - watchLast < WATCH_EVERY_MS || path === "/health") return;
+  watchLast = now;
+  ctx?.waitUntil?.(watchdog(env, `a request (${path})`, now).catch((e) => console.log("watchdog", e.message)));
+}
+async function handleHealth(request, env) {
+  const h = await jobsHealth(env);
+  try { await watchdog(env, "the health check (/health)"); } catch (e) { console.log("watchdog", e.message); }
+  return json(request, { ...h, version: WORKER_VERSION }, h.ok ? 200 : 503);
 }
 async function timerFail(env, job, msg, at = Date.now()) {
   if (!env.DB) return;
@@ -5516,6 +5584,7 @@ export default {
     ENV_NOW = env;
     if (event.cron === FILES_CRON) {
       ctx.waitUntil(filesTick(env, event.scheduledTime).catch((e) => logError(env, { kind: "cron", path: "files", msg: e?.message || String(e), detail: e?.stack })));
+      ctx.waitUntil(loadSettings(env).then(() => watchdog(env, "the hourly cron", event.scheduledTime)).catch((e) => console.log("watchdog", e.message)));
       return;
     }
     ctx.waitUntil(runTimer(env, event.scheduledTime).catch((e) => logError(env, { kind: "cron", path: "timer", msg: e?.message || String(e), detail: e?.stack })));
@@ -5533,8 +5602,9 @@ export default {
     const t0 = Date.now();
     try {
       const res = await route(request, env);
+      if (request.method !== "OPTIONS") watchFromRequest(env, ctx, path0); // 0.31.0: after route() loaded the settings
       if (timed) noteQos(`api:${path0}`, Date.now() - t0, res.status < 500, res.status);
-      if (res.status >= 500) ctx?.waitUntil?.(logError(env, { ...reqInfo(request), kind: "answer", status: res.status, msg: `answered ${res.status}` }));
+      if (res.status >= 500 && path0 !== "/health") ctx?.waitUntil?.(logError(env, { ...reqInfo(request), kind: "answer", status: res.status, msg: `answered ${res.status}` }));
       return res;
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;

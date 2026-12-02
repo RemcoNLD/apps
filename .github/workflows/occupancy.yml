@@ -40,3 +40,13 @@ jobs:
           CF_D1_ID: ${{ secrets.CF_D1_ID }}
           CF_D1_TOKEN: ${{ secrets.CF_D1_TOKEN }}
         run: python3 tools/occ-fallback.py --runner github
+      # 0.31.0 (2 Dec 2026): the watchdog. GET /health answers 503 when the Worker's own runs have stopped (and
+      # makes the Worker push to the usage page, if it can still send pushes). A red run here means GitHub's own
+      # failure notification reaches Remco (for scheduled runs: the user who last edited the cron line), also when
+      # Cloudflare can't be reached at all.
+      - name: Worker watchdog
+        if: always()
+        run: |
+          code=$(curl -s -o /tmp/health.json -w "%{http_code}" --max-time 30 https://evailability.remco-dv.workers.dev/health || echo 000)
+          cat /tmp/health.json 2>/dev/null; echo
+          if [ "$code" != "200" ]; then echo "::error::The Worker's scheduled jobs look stopped (HTTP $code from /health)"; exit 1; fi

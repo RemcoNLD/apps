@@ -4,7 +4,7 @@
 // Since 0.21.0 (28 Nov 2026) it also makes the France and Portugal live snapshots (src/live-job.js) and runs the
 // nightly fold of the occupancy profiles (src/occ-fold.js); without Workers Paid the fallback runner does
 // (tools/occ-fallback.py: GitHub, then the Synology), writing the same D1 rows through Cloudflare's D1 API.
-import { runOccupancy, occTileFromDb, occLogText, occStatus } from "./occ-job.js";
+import { runOccupancy, occTileFromDb, occLogText, occStatus, OCC_RUNNERS } from "./occ-job.js";
 import { runLive, liveGet } from "./live-job.js";
 import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } from "./files-job.js";
 //
@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.29.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.30.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -4638,7 +4638,9 @@ async function runTimer(env, at = Date.now()) {
   // Worker 0.22.0: are the runners alive, did the fold run? (D1, one read; the fallback writes there too.)
   if (setting(env, "occupancy") && env.DB) {
     try {
-      for (const [job, [ok, msg]] of Object.entries(occWatch(await occStatus(env.DB, at), at))) save = noteJob(state, job, ok, msg) || save;
+      const os = await occStatus(env.DB, at);
+      for (const [job, [ok, msg]] of Object.entries(occWatch(os, at))) save = noteJob(state, job, ok, msg) || save;
+      save = (await wakeFallback(env, state, os, at)) || save;
     } catch (e) { console.log("Timer: occupancy runners", e.message); }
   }
   // 0.23.0: road closures and the weekly indexes are made by the Worker's hourly Cron Trigger (or the fallback
@@ -4675,6 +4677,26 @@ async function runTimer(env, at = Date.now()) {
 //   occ_state "files:<job>".lastFail  a file job's failed attempt, kept across later successes (files-job.js)
 //   err_log kind "cron"               a cron run that threw (path occupancy / files / timer), kept 14 days
 // mode: "normal" = the Worker (Cloudflare), "fallback" = GitHub or the Synology (tools/occ-fallback.py).
+// 0.30.0 (2 Dec): GitHub's own 5-minute schedule for occupancy.yml hardly runs (after the flag: once in 10 h), so
+// the fallback never woke by itself. The timer (its own step in the same cron event, so it still runs when the
+// occupancy job breaks) now starts occupancy.yml whenever the Worker should run the job but its heartbeat is older
+// than FALLBACK_WAKE_MIN (the fallback's own step-back limit is 10 min, so it takes over at once). At most one start
+// per 5-minute tick; the workflow's concurrency group keeps runs from piling up. state.ghWake = {at, ok, msg} is
+// written only when a start happens (an outage), not per tick. (Without Workers Paid the timer already starts it
+// every tick, above.) Not covered: Cloudflare's cron stopping altogether; then only GitHub's schedule or the
+// Synology can wake the fallback.
+const FALLBACK_WAKE_MIN = 10;
+async function wakeFallback(env, state, os, at = Date.now()) {
+  if (!occInWorker(env) || !setting(env, "occupancy")) return false;
+  const hb = Date.parse(os?.runners?.cloudflare?.at || "");
+  const stale = !Number.isFinite(hb) || at - hb > FALLBACK_WAKE_MIN * 60000;
+  if (!stale) return false;
+  const other = OCC_RUNNERS.filter((r) => r !== "cloudflare").some((r) => { const t = Date.parse(os?.runners?.[r]?.at || ""); return Number.isFinite(t) && at - t < 8 * 60000; });
+  if (other) return false; // a fallback already runs it
+  try { await startWorkflow(env, "occupancy.yml"); state.ghWake = { at: new Date(at).toISOString(), ok: true, msg: `started: the Worker's heartbeat is ${Number.isFinite(hb) ? Math.round((at - hb) / 60000) + " min" : "missing"} old` }; }
+  catch (e) { state.ghWake = { at: new Date(at).toISOString(), ok: false, msg: e.message }; console.log("Timer: wake fallback", e.message); }
+  return true;
+}
 async function timerFail(env, job, msg, at = Date.now()) {
   if (!env.DB) return;
   try {
@@ -4755,21 +4777,22 @@ async function timerRows(env, state, occ, at = Date.now()) {
   if (setting(env, "occupancy")) row("fold", "Nightly fold", "nightly, after 01:10", L?.at ? { at: L.at, by: L.runner || "cloudflare" } : null);
   // The fallback standing by: GitHub's occupancy.yml should start every 5 minutes and step back while the Worker
   // runs (one GitHub API call per page load, not per tick).
-  const gh = { key: "ghfallback", name: "GitHub fallback (standby)", every: "every 5 min", ok: null, msg: null, lastOk: null, lastFail: null, alert: null, note: null };
+  // 0.30.0: the fallback is woken by the timer (wakeFallback), so "standing by" = the App can reach the workflow
+  // (one GitHub API call per page load) and the last wake, if any, worked. GitHub's own schedule is extra.
+  const gh = { key: "ghfallback", name: "GitHub fallback (standby)", every: "woken when the Worker is 10 min late", ok: null, msg: null, lastOk: null, lastFail: null, alert: null, note: null };
   try {
     const r = await ghCall(`/repos/${GH_REPO}/actions/workflows/occupancy.yml/runs?per_page=10`, await installToken(env));
-    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    if (!r.ok) throw new Error(`GitHub ${r.status} reading the runs`);
     const runs = r.data?.workflow_runs || [];
-    const ok = runs.find((x) => x.conclusion === "success"), bad = runs.find((x) => x.conclusion && x.conclusion !== "success" && x.conclusion !== "cancelled" && x.conclusion !== "skipped");
-    const sched = runs.find((x) => x.event === "schedule");
-    if (ok) gh.lastOk = { at: ok.created_at, by: ok.event === "schedule" ? "its schedule" : ok.event === "workflow_dispatch" ? "a start by hand or by the timer" : ok.event, mode: null };
+    const ok = runs.find((x) => x.conclusion === "success"), bad = runs.find((x) => x.conclusion && !["success", "cancelled", "skipped"].includes(x.conclusion));
+    if (ok) gh.lastOk = { at: ok.created_at, by: ok.event === "schedule" ? "its schedule" : ok.event === "workflow_dispatch" ? "a start by the timer or by hand" : ok.event, mode: null };
     if (bad) gh.lastFail = { at: bad.created_at, msg: `run ${bad.conclusion}` };
-    const last = runs[0] ? Date.parse(runs[0].created_at) : null;
-    gh.ok = last != null && at - last < 30 * 60000;
-    gh.note = !runs.length ? "no runs yet" : !sched ? "GitHub isn’t starting its 5-minute schedule (only manual runs)" : null;
-    const gap = last ? (at - last) / 60000 : null;
-    if (!gh.ok) gh.msg = gap == null ? "never ran" : `no run for ${gap < 120 ? `${Math.round(gap)} min` : gap < 2880 ? `${Math.round(gap / 60)} h` : `${Math.round(gap / 1440)} days`}`;
-  } catch (e) { gh.note = `can’t read GitHub: ${e.message}`; }
+    const w = state?.ghWake;
+    if (w && !w.ok && (!gh.lastFail || Date.parse(w.at) > Date.parse(gh.lastFail.at))) gh.lastFail = { at: w.at, msg: `couldn’t start it: ${w.msg}` };
+    gh.ok = !(w && !w.ok && at - Date.parse(w.at) < 24 * 3600000);
+    if (!gh.ok) gh.msg = `the last wake failed: ${w.msg}`;
+    gh.note = `ready: the App can start it${w?.ok ? ` · last woken ${new Date(w.at).toLocaleString("en-GB", { timeZone: "Europe/Amsterdam", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : " · not needed yet"}`;
+  } catch (e) { gh.ok = false; gh.msg = `can’t reach GitHub: ${e.message}`; }
   const syn = occ?.runners?.synology;
   gh.synology = syn?.at ? syn.at : null;
   rows.push(gh);
@@ -5356,33 +5379,60 @@ async function rawIndexOf(url) {
 }
 // 0.21.0: one tick = France and Portugal live first (src/live-job.js), then the occupancy job with those fresh
 // snapshots (and, once a night, the fold). Only with Workers Paid and D1; otherwise the fallback runner.
+// 0.30.0 (2 Dec): the live job runs beside the occupancy job instead of before it. MOBI.E publishes a new 37 MB
+// Portugal file every 5 minutes (so If-None-Match never saves a download) and its server sometimes takes 75-200 s
+// to send it (2 Dec: 08:55, 19:35, 20:30). The occupancy run then started minutes late, overlapped the next tick,
+// and that tick found the job's lock held and skipped (9 of 262 slots on 2 Dec). Now occupancy starts on the tick;
+// for France/Portugal it waits at most LIVE_WAIT_MS for this tick's snapshots and otherwise reads the last ones
+// (up to 30 min old is accepted). A Portugal download still busy from the last tick isn't started twice
+// (occ_state "livelock:PT"), and one download gets PT_BUDGET_MS in all (live-job.js).
+const LIVE_WAIT_MS = 20000;
+const LIVE_LOCK_MS = 4.5 * 60000;
 async function occTick(env, at = Date.now()) {
   await loadSettings(env);
   if (!occInWorker(env)) return;
   const frOn = !!setting(env, "frLive");
   let liveInfo = null;
-  try {
-    liveInfo = await runLive(env, { fr: frOn, frIndex: () => rawIndexOf(FR_INDEX_URL), ptIndex: () => rawIndexOf(PT_INDEX_URL) });
-    for (const cc of ["FR", "PT"]) if (liveInfo[cc] && !liveInfo[cc].ok) {
-      console.log(`${cc} live failed:`, liveInfo[cc].error);
-      await timerFail(env, cc.toLowerCase(), `${cc} live: ${liveInfo[cc].error || "failed"}`, at);
-    }
-    frSnapState = ptSnapState = null; // this copy reads the new rows at once
-  } catch (e) { console.log("Live job", e.message); await timerFail(env, "pt", `live job: ${e.message}`, at); }
-  if (!setting(env, "occupancy")) return;
+  let ptBusy = null;
+  try { ptBusy = JSON.parse((await env.DB.prepare("SELECT body FROM occ_state WHERE key = 'livelock:PT'").first("body")) || "null"); } catch (_) {}
+  const ptOn = !(ptBusy && at - Date.parse(ptBusy.at) < LIVE_LOCK_MS);
+  const setPtLock = (v) => env.DB.prepare("INSERT INTO occ_state (key, body) VALUES ('livelock:PT', ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body")
+    .bind(JSON.stringify(v)).run().catch(() => {});
+  const liveP = (async () => {
+    if (ptOn) await setPtLock({ at: new Date(at).toISOString() });
+    try {
+      liveInfo = await runLive(env, { fr: frOn, pt: ptOn, frIndex: () => rawIndexOf(FR_INDEX_URL), ptIndex: () => rawIndexOf(PT_INDEX_URL) });
+      if (!ptOn) liveInfo.PT = { ok: 1, same: 1, why: `skipped: the download started ${ptBusy.at} is still busy` };
+      for (const cc of ["FR", "PT"]) if (liveInfo[cc] && !liveInfo[cc].ok) {
+        console.log(`${cc} live failed:`, liveInfo[cc].error);
+        await timerFail(env, cc.toLowerCase(), `${cc} live: ${liveInfo[cc].error || "failed"}`, at);
+      }
+      frSnapState = ptSnapState = null; // this copy reads the new rows at once
+    } catch (e) { console.log("Live job", e.message); await timerFail(env, "pt", `live job: ${e.message}`, at); }
+    finally { if (ptOn) await setPtLock({ at: "1970-01-01T00:00:00Z" }); }
+  })();
   const every = occEveryMin(env);
-  if (Math.floor(new Date(at).getUTCMinutes() / 5) % (every / 5 | 0 || 1) !== 0) return;
-  const keys = occBrands(env);
-  const r = await runOccupancy(env, {
-    brands: keys.map((k) => ({ key: k, live: new RegExp(BRAND[k].live.source, "i"), evse: new RegExp(BRAND[k].evse.source, "i") })),
-    keepDays: OCC_KEEP_DAYS, everyMin: every, tick: at, atPart: (part) => occAtPart(env, part), liveInfo,
-    live: async () => ({
-      fr: frOn ? { snap: await liveGet(env.DB, "FR").catch(() => null), idx: await rawIndexOf(FR_INDEX_URL).catch(() => null) } : null,
-      pt: { snap: await liveGet(env.DB, "PT").catch(() => null), idx: await rawIndexOf(PT_INDEX_URL).catch(() => null) },
-      frOff: !frOn,
-    }),
-  });
-  if (r.skipped) console.log("Occupancy job skipped:", r.skipped);
+  if (setting(env, "occupancy") && Math.floor(new Date(at).getUTCMinutes() / 5) % (every / 5 | 0 || 1) === 0) {
+    const keys = occBrands(env);
+    let liveDone = false;
+    liveP.then(() => { liveDone = true; });
+    try {
+      const r = await runOccupancy(env, {
+        brands: keys.map((k) => ({ key: k, live: new RegExp(BRAND[k].live.source, "i"), evse: new RegExp(BRAND[k].evse.source, "i") })),
+        keepDays: OCC_KEEP_DAYS, everyMin: every, tick: at, atPart: (part) => occAtPart(env, part),
+        liveInfo: () => (liveDone ? liveInfo : { busy: "the live job was still running when this run wrote its log" }),
+        live: async () => {
+          await Promise.race([liveP, new Promise((r) => setTimeout(r, LIVE_WAIT_MS))]);
+          return {
+            fr: frOn ? { snap: await liveGet(env.DB, "FR").catch(() => null), idx: await rawIndexOf(FR_INDEX_URL).catch(() => null) } : null,
+            pt: { snap: await liveGet(env.DB, "PT").catch(() => null), idx: await rawIndexOf(PT_INDEX_URL).catch(() => null) },
+            frOff: !frOn,
+          };
+        },
+      });
+      if (r.skipped) console.log("Occupancy job skipped:", r.skipped);
+    } finally { await liveP; }
+  } else await liveP;
 }
 
 // ---------------------------------------------------------------- road closures and indexes in the Worker (0.23.0)

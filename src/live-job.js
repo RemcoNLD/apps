@@ -237,12 +237,16 @@ export async function ptSnapshotFrom(stream, idx) {
 }
 
 // ---------------------------------------------------------------- the tick
-async function fetchRetry(url, init, tries = 3) {
+// deadline (0.30.0): a moment (ms) after which no new try starts and a running one is cut off (body included).
+const PT_BUDGET_MS = 150000;
+async function fetchRetry(url, init, tries = 3, deadline = null) {
   let last;
   for (let a = 0; a < tries; a++) {
     if (a) await sleep(5 * a);
+    const left = deadline ? deadline - Date.now() : 90000;
+    if (left < 5000) { last ||= new Error("no time left for another try"); break; }
     try {
-      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(90000) });
+      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(Math.min(90000, left)) });
       if (res.status === 304 || res.ok) return res;
       res.body?.cancel();
       last = new Error(`HTTP ${res.status}`);
@@ -275,15 +279,17 @@ export async function runLive(env, opts) {
       out.FR = { ok: 1, rows: n, hits, sites: Object.keys(doc.s).length, bytes, secs: doc.secs };
     } catch (e) { out.FR = { ok: 0, error: String(e.message || e).slice(0, 80) }; }
   })());
-  jobs.push((async () => {
+  if (opts.pt !== false) jobs.push((async () => {
     const t0 = Date.now();
     try {
       const prev = await liveGet(db, "PT");
       const idx = await opts.ptIndex();
       let res = null, url = null, lastErr = null;
       for (const u of PT_URLS) {
+        // 0.30.0: one budget for the whole download (was up to 2 tries x 2 URLs x 90 s); no new try past it.
+        if (Date.now() - t0 > PT_BUDGET_MS - 30000) { lastErr ||= new Error("no time left for another try"); break; }
         try {
-          res = await fetchRetry(u, { headers: { "User-Agent": UA, ...(prev?.etag ? { "If-None-Match": prev.etag } : {}) } }, 2);
+          res = await fetchRetry(u, { headers: { "User-Agent": UA, ...(prev?.etag ? { "If-None-Match": prev.etag } : {}) } }, 2, t0 + PT_BUDGET_MS);
           url = u; break;
         } catch (e) { lastErr = e; }
       }

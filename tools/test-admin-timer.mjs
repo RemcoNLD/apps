@@ -10,7 +10,11 @@ const check = (name, ok, detail) => { n++; if (!ok) failed++; console.log(`${ok 
 
 const src = readFileSync(new URL("../src/evailability-worker.js", import.meta.url), "utf8")
   .replace("async function installToken(env) {", "async function installToken(env) {\n  if (globalThis.__tok) return globalThis.__tok;")
-  + "\nexport { noteJob, timerRows };\n";
+  .replace("liveInfo = await runLive(", "liveInfo = await (globalThis.__runLive || runLive)(")
+  .replace("const r = await runOccupancy(env, {", "const r = await (globalThis.__runOcc || runOccupancy)(env, {")
+  .replace("const LIVE_WAIT_MS = 20000;", "const LIVE_WAIT_MS = globalThis.__liveWait || 20000;")
+  + "\nexport { noteJob, timerRows, wakeFallback, occTick };\n";
+globalThis.__liveWait = 150; // read when the module loads
 const tmp = new URL(`../src/.test-admin-timer-${process.pid}.mjs`, import.meta.url);
 writeFileSync(tmp, src);
 let W;
@@ -93,7 +97,61 @@ check("Road closures: every 12 h, last OK 2 h ago (normal), the failure 20 h ago
 check("Germany index: weekly; the failed attempt 4 h ago is its last failure", R.deindex?.every === "weekly" && /429/.test(R.deindex.lastFail?.msg), JSON.stringify(R.deindex));
 check("Portugal index made by GitHub: fallback", R.ptindex?.lastOk.mode === "fallback", JSON.stringify(R.ptindex));
 check("Nightly fold: last OK 9 h ago by the Worker", R.fold?.lastOk.by === "cloudflare" && R.fold.every.startsWith("nightly"), JSON.stringify(R.fold));
-check("GitHub fallback: no run for 21 h → red, says the schedule doesn't start; Synology not set up", R.ghfallback?.ok === false && /schedule/.test(R.ghfallback.note) && R.ghfallback.synology === null, JSON.stringify(R.ghfallback));
+check("GitHub fallback (0.30): ready when the App reaches the workflow, even with no scheduled run for 21 h; Synology not set up", R.ghfallback?.ok === true && /ready/.test(R.ghfallback.note) && /10 min late/.test(R.ghfallback.every) && R.ghfallback.synology === null, JSON.stringify(R.ghfallback));
+
+// 0.30.0: the timer wakes the GitHub fallback when the Worker's heartbeat is over 10 min old.
+{
+  const starts = [];
+  const f0 = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("/dispatches")) { starts.push(String(url)); return new Response(null, { status: 204 }); }
+    return f0(url, init);
+  };
+  const s1 = {};
+  const fresh = { runners: { cloudflare: { at: iso(now - 3 * min) }, github: null, synology: null } };
+  const late = { runners: { cloudflare: { at: iso(now - 14 * min) }, github: null, synology: null } };
+  const lateGhRuns = { runners: { cloudflare: { at: iso(now - 14 * min) }, github: { at: iso(now - 2 * min) }, synology: null } };
+  check("wakeFallback: Worker heartbeat 3 min old → no start", (await W.wakeFallback(env, s1, fresh, now)) === false && !starts.length);
+  check("wakeFallback: 14 min old → occupancy.yml started, ghWake ok", (await W.wakeFallback(env, s1, late, now)) === true && starts.length === 1 && /occupancy\.yml\/dispatches/.test(starts[0]) && s1.ghWake?.ok && /14 min/.test(s1.ghWake.msg), JSON.stringify(s1));
+  check("wakeFallback: GitHub already ran it 2 min ago → no second start", (await W.wakeFallback(env, s1, lateGhRuns, now)) === false && starts.length === 1);
+  globalThis.fetch = async (url, init) => (String(url).includes("/dispatches") ? new Response(JSON.stringify({ message: "nope" }), { status: 403 }) : f0(url, init));
+  const s2 = {};
+  await W.wakeFallback(env, s2, late, now);
+  check("wakeFallback: a refused start is kept as ghWake not ok", s2.ghWake && !s2.ghWake.ok && /Actions/.test(s2.ghWake.msg), JSON.stringify(s2));
+  globalThis.fetch = f0;
+}
+
+// 0.30.0: occupancy no longer waits for the live job (slow Portugal file); a PT download still busy isn't started twice.
+{
+  const ev = [];
+  const t0 = Date.now();
+  globalThis.__runLive = async (e, o) => { ev.push(["live start", Date.now() - t0, o.pt]); await new Promise((r) => setTimeout(r, 600)); ev.push(["live end", Date.now() - t0]); return { FR: { ok: 1 }, PT: { ok: 1, secs: 0.6 } }; };
+  let info1, info2, waited;
+  globalThis.__runOcc = async (e, o) => {
+    ev.push(["occ start", Date.now() - t0]);
+    info1 = o.liveInfo();
+    const w0 = Date.now(); await o.live(); waited = Date.now() - w0;
+    await new Promise((r) => setTimeout(r, 700));
+    info2 = o.liveInfo();
+    return {};
+  };
+  const tickAt = Date.UTC(2026, 11, 2, 9, 0, 0);
+  const p1 = W.occTick(env, tickAt);
+  await new Promise((r) => setTimeout(r, 100));
+  const busyLock = JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key = 'livelock:PT'").get()?.body || "null");
+  // a second tick while the first PT download is still busy (same minute: the 4.5-min lock holds)
+  const p2 = W.occTick(env, tickAt + 60000);
+  await Promise.all([p1, p2]);
+  const occStart = ev.find((x) => x[0] === "occ start")[1], liveEnd = ev.find((x) => x[0] === "live end")[1];
+  check("occTick: occupancy starts before the live job ends (no waiting for Portugal)", occStart < liveEnd, JSON.stringify(ev));
+  check("occTick: live() waits at most LIVE_WAIT_MS for this tick's snapshots", waited < 400, `waited ${waited} ms`);
+  check("occTick: the log's live summary says busy while running, the real one once done", /still running/.test(info1?.busy || "") && info2?.PT?.ok === 1, JSON.stringify([info1, info2]));
+  const lives = ev.filter((x) => x[0] === "live start");
+  check("occTick: PT lock set during the download; the overlapping tick runs live without PT", busyLock && Date.parse(busyLock.at) === tickAt && lives.length === 2 && lives[0][2] === true && lives[1][2] === false, JSON.stringify(lives));
+  const after = JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key = 'livelock:PT'").get().body);
+  check("occTick: the PT lock is released after the download", after.at.startsWith("1970"), JSON.stringify(after));
+  delete globalThis.__runLive; delete globalThis.__runOcc;
+}
 
 // files-job.js keeps a failure across a later success.
 const fdb = fakeD1();
@@ -124,7 +182,7 @@ else {
       return { text: t.innerText, blocks: t.querySelectorAll(".tj").length, failing: t.querySelectorAll(".tj b.st.error").length, wide: t.scrollWidth <= t.clientWidth + 1 };
     }, d);
     check(`Card (${scheme}): one block per job, schedule + last OK + by + last failed, fits 390 px, no page errors`,
-      out.blocks === d.rows.length && /every 5 min · last OK/.test(out.text) && /by the Worker \(normal\)/.test(out.text) && /fallback/.test(out.text) && /last failed/.test(out.text) && /no failure recorded/.test(out.text) && out.wide && !errs.length,
+      out.blocks === d.rows.length && /every 5 min · last OK/.test(out.text) && /ready: the App/.test(out.text) && /by the Worker \(normal\)/.test(out.text) && /fallback/.test(out.text) && /last failed/.test(out.text) && /no failure recorded/.test(out.text) && out.wide && !errs.length,
       `${out.blocks} blocks, ${out.failing} failing, ${errs.join("; ")}\n${out.text.split("\n").slice(0, 8).join(" | ")}`);
     const shot = process.argv.indexOf("--shot");
     if (shot > 0) await page.screenshot({ path: process.argv[shot + 1].replace(".png", `-${scheme}.png`), fullPage: true });

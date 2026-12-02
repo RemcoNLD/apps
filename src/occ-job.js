@@ -716,7 +716,8 @@ export async function runOccupancy(env, opts) {
       "E-Control": entry("E-Control", atDue, SRC["E-Control"], Object.keys(at).length),
       FR: { due: 1, read: Object.keys(fr).length, ...(notes.FR ? { why: notes.FR } : {}) },
       PT: { due: 1, read: Object.keys(pt).length, ...(notes.PT ? { why: notes.PT } : {}) } };
-    if (opts.liveInfo) line.live = opts.liveInfo;
+    const li = typeof opts.liveInfo === "function" ? opts.liveInfo() : opts.liveInfo; // 0.30.0: a getter (the live job runs beside)
+    if (li) line.live = li;
     const meta = { at: stamp, secs, runner: "cloudflare", brands: brandSig, keepDays,
       readings: { NL: nlCount, FR: Object.keys(fr).length, PT: Object.keys(pt).length, DE: deRead, AT: Object.keys(at).length + Object.values(de).filter(([i]) => i.cc === "AT").length },
       ndwCalls: 0, ocpdbCalls: deCalls, workerAtCalls: atCalls, nlSites: Object.keys(nl.sites || {}).length,

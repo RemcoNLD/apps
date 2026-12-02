@@ -647,7 +647,10 @@ export async function runFiles(env, opts) {
   } catch (e) {
     result = { job, ok: false, msg: String(e.message || e).slice(0, 200), secs: Math.round((Date.now() - t0) / 100) / 10 };
   }
-  await db.batch([statePut(db, `files:${job}`, { at: isoS(now), runner, ok: result.ok, msg: result.msg, secs: result.secs }),
+  // 0.29.0: the last failure stays in the record after later successes (the usage page's Timer card).
+  const prevRun = st.jobs[job]?.run;
+  const lastFail = result.ok ? (prevRun && !prevRun.ok ? { at: prevRun.at, msg: prevRun.msg } : prevRun?.lastFail || null) : { at: isoS(now), msg: result.msg };
+  await db.batch([statePut(db, `files:${job}`, { at: isoS(now), runner, ok: result.ok, msg: result.msg, secs: result.secs, ...(lastFail ? { lastFail } : {}) }),
     statePut(db, "files:lock", { at: "1970-01-01T00:00:00Z", runner, job })]);
   return result;
 }

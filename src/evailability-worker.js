@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.28.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.29.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -4554,6 +4554,9 @@ function noteJob(state, job, ok, msg) {
   const now = new Date().toISOString();
   const changed = prev.ok !== ok || prev.msg !== msg; // also when an OK message changes (0.14.0: "every 5 minutes"), once
   state[job] = { ...prev, ok, msg, since: changed ? now : prev.since || now };
+  // 0.29.0: a failure is kept after the job recovers (the Timer card's "last failed"). Only on a change, so the
+  // KV row is still written only when a row flips or its failing message changes.
+  if (changed && ok === false) state[job].lastFail = { at: now, msg };
   return changed;
 }
 const TIMER_JOBS = { pt: "Portugal live", fr: "France live", closures: "Road closures", deindex: "Germany index", ptindex: "Portugal index", occ: "Occupancy", runners: "Occupancy runners", fold: "Nightly fold" };
@@ -4611,7 +4614,7 @@ async function runTimer(env, at = Date.now()) {
       const t = Date.parse(d?.pub || d?.at || "");
       const age = Number.isFinite(t) ? (Date.now() - t) / 60000 : null;
       ok = age != null && age <= 20;
-      msg = age == null ? "no snapshot yet" : ok ? `${occInWorker(env) ? "in the Worker" : `by the fallback (${d.runner || "github"})`}, every 5 minutes`
+      msg = age == null ? "no snapshot yet" : ok ? `${!d.runner || d.runner === "cloudflare" ? "in the Worker" : `by the fallback (${d.runner})`}, every 5 minutes`
         : `snapshot ${Math.round(age)} min old`;
     } catch (e) { msg = /no such table/.test(e.message) ? "no snapshot yet" : e.message; }
     save = noteJob(state, job, ok, msg) || save;
@@ -4661,6 +4664,118 @@ async function runTimer(env, at = Date.now()) {
 }
 // GET: the timer's state. POST: check the App now (sign in, token, may it see the workflows?) without
 // starting anything.
+// ---------------------------------------------------------------- the Timer card per job (0.29.0, 2 Dec 2026)
+// Remco: "I need to know if the timers are working correctly so it needs to show the scheduled frequency and when it
+// was last successfully ran. And if it was normal or fallback. And when it last failed." Until 0.28 a row showed only
+// OK/failing and "since" = when that last flipped (so "since 84 h ago" for a job that ran 3 minutes ago), plus the
+// last GitHub run. Now GET /admin/timer adds rows = [{key, name, every, ok, msg, lastOk: {at, by, mode}, lastFail,
+// note, alert}], read live from D1 when the page asks (no KV write per tick). Failures are kept when they happen:
+//   KV timer state[job].lastFail      a row that turned red (noteJob)
+//   occ_state "fail:<job>"            a live job (FR/PT) that failed in a run, written only on a failure
+//   occ_state "files:<job>".lastFail  a file job's failed attempt, kept across later successes (files-job.js)
+//   err_log kind "cron"               a cron run that threw (path occupancy / files / timer), kept 14 days
+// mode: "normal" = the Worker (Cloudflare), "fallback" = GitHub or the Synology (tools/occ-fallback.py).
+async function timerFail(env, job, msg, at = Date.now()) {
+  if (!env.DB) return;
+  try {
+    await env.DB.prepare("INSERT INTO occ_state (key, body) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body")
+      .bind(`fail:${job}`, JSON.stringify({ at: new Date(at).toISOString(), msg: String(msg).slice(0, 200) })).run();
+  } catch (e) { console.log("timerFail", e.message); }
+}
+const runnerMode = (r) => (!r ? null : r === "cloudflare" ? "normal" : "fallback");
+const RUNNER_BY = { cloudflare: "the Worker", github: "GitHub", synology: "the Synology" };
+async function timerRows(env, state, occ, at = Date.now()) {
+  const db = env.DB;
+  const fails = {};
+  const addFail = (job, f) => { if (f?.at && (!fails[job] || Date.parse(f.at) > Date.parse(fails[job].at))) fails[job] = { at: new Date(f.at).toISOString(), msg: f.msg || "" }; };
+  for (const [job, v] of Object.entries(state || {})) if (v && typeof v === "object" && v.lastFail) addFail(job, v.lastFail);
+  if (db) {
+    try {
+      for (const x of (await db.prepare("SELECT key, body FROM occ_state WHERE key LIKE 'fail:%'").all()).results || []) {
+        try { addFail(x.key.slice(5), JSON.parse(x.body)); } catch (_) {}
+      }
+    } catch (_) {}
+    try {
+      for (const x of (await db.prepare("SELECT path, at, msg FROM err_log WHERE kind = 'cron' ORDER BY at DESC LIMIT 100").all()).results || []) {
+        const f = { at: x.at, msg: `the ${x.path} run threw: ${x.msg}` };
+        if (x.path === "occupancy") addFail("occ", f);
+        else if (x.path === "files") for (const j of Object.keys(FILE_JOBS)) addFail(j, f);
+        else addFail("timer", f);
+      }
+    } catch (_) {}
+  }
+  const rows = [];
+  const row = (key, name, every, lastOk, extra = {}) => {
+    const s = state?.[extra.alert || key];
+    rows.push({ key, name, every, ok: s ? s.ok !== false : null, msg: s?.ok === false ? s.msg : null,
+      lastOk: lastOk?.at ? { at: new Date(lastOk.at).toISOString(), by: lastOk.by || null, mode: runnerMode(lastOk.by) } : null,
+      lastFail: fails[key] || null, alert: extra.alert || key, note: extra.note || null });
+  };
+  // France and Portugal live: the snapshot row in D1 (written when there is something new; PT skips a write when
+  // MOBI.E's file is unchanged, so its last OK can be up to ~10 min old while all is well).
+  for (const [key, cc, name, on] of [["pt", "PT", "Portugal live", true], ["fr", "FR", "France live", setting(env, "frLive")]]) {
+    if (!on) continue;
+    let d = null;
+    try { d = db ? await liveGet(db, cc) : null; } catch (_) {}
+    row(key, name, "every 5 min", d ? { at: d.at, by: d.runner || "cloudflare" } : null);
+  }
+  // Occupancy: the newest heartbeat; how many of today's 5-minute slots got a run (Dutch day, as occ_log).
+  const occEvery = occEveryMin(env);
+  let runsNote = null;
+  if (db && setting(env, "occupancy")) {
+    try {
+      const day = new Date(at).toLocaleDateString("en-CA", { timeZone: "Europe/Amsterdam" });
+      const p = {}; for (const x of new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Amsterdam", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at))) p[x.type] = x.value;
+      const done = Math.floor((+p.hour * 60 + +p.minute - 3) / occEvery) + 1; // a slot counts ~3 min after its tick
+      const n = (await db.prepare("SELECT COUNT(*) AS n FROM occ_log WHERE day = ?").bind(day).first("n")) || 0;
+      if (done > 0) runsNote = `today ${n} of ${done} runs`;
+    } catch (_) {}
+  }
+  const hb = occ && !occ.error && occ.newestAt ? { at: occ.newestAt, by: occ.newest } : null;
+  if (setting(env, "occupancy")) {
+    if (fails.runners) addFail("occ", fails.runners);
+    row("occ", "Occupancy", `every ${occEvery} min`, hb, { alert: "runners", note: runsNote });
+    const r = rows.at(-1), o = state?.occ; // the old "occ" row (starting the GitHub job when the Worker can't) counts too
+    if (o?.ok === false) { r.ok = false; r.msg = r.msg ? `${r.msg}; ${o.msg}` : o.msg; }
+  }
+  // Road closures and the indexes: the file in D1 and its last attempt.
+  try {
+    const fi = await filesInfo(env, at);
+    const hours = closuresHours(env);
+    for (const [job, j] of Object.entries(fi.jobs)) {
+      if (j.run?.lastFail) addFail(job, j.run.lastFail);
+      if (j.run && !j.run.ok) addFail(job, { at: j.run.at, msg: j.run.msg });
+      const by = j.from === "d1" ? j.runner || "cloudflare" : null;
+      row(job, j.title, job === "closures" ? `every ${hours} h` : "weekly", j.at ? { at: j.at, by } : null,
+        { note: j.from === "asset" ? "repo copy, no run yet" : null });
+    }
+  } catch (e) { console.log("timerRows files", e.message); }
+  // The nightly fold.
+  const L = occ?.fold?.last;
+  if (setting(env, "occupancy")) row("fold", "Nightly fold", "nightly, after 01:10", L?.at ? { at: L.at, by: L.runner || "cloudflare" } : null);
+  // The fallback standing by: GitHub's occupancy.yml should start every 5 minutes and step back while the Worker
+  // runs (one GitHub API call per page load, not per tick).
+  const gh = { key: "ghfallback", name: "GitHub fallback (standby)", every: "every 5 min", ok: null, msg: null, lastOk: null, lastFail: null, alert: null, note: null };
+  try {
+    const r = await ghCall(`/repos/${GH_REPO}/actions/workflows/occupancy.yml/runs?per_page=10`, await installToken(env));
+    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    const runs = r.data?.workflow_runs || [];
+    const ok = runs.find((x) => x.conclusion === "success"), bad = runs.find((x) => x.conclusion && x.conclusion !== "success" && x.conclusion !== "cancelled" && x.conclusion !== "skipped");
+    const sched = runs.find((x) => x.event === "schedule");
+    if (ok) gh.lastOk = { at: ok.created_at, by: ok.event === "schedule" ? "its schedule" : ok.event === "workflow_dispatch" ? "a start by hand or by the timer" : ok.event, mode: null };
+    if (bad) gh.lastFail = { at: bad.created_at, msg: `run ${bad.conclusion}` };
+    const last = runs[0] ? Date.parse(runs[0].created_at) : null;
+    gh.ok = last != null && at - last < 30 * 60000;
+    gh.note = !runs.length ? "no runs yet" : !sched ? "GitHub isn’t starting its 5-minute schedule (only manual runs)" : null;
+    const gap = last ? (at - last) / 60000 : null;
+    if (!gh.ok) gh.msg = gap == null ? "never ran" : `no run for ${gap < 120 ? `${Math.round(gap)} min` : gap < 2880 ? `${Math.round(gap / 60)} h` : `${Math.round(gap / 1440)} days`}`;
+  } catch (e) { gh.note = `can’t read GitHub: ${e.message}`; }
+  const syn = occ?.runners?.synology;
+  gh.synology = syn?.at ? syn.at : null;
+  rows.push(gh);
+  if (fails.timer) rows.push({ key: "timer", name: "The timer itself", every: "every 5 min", ok: null, msg: null, lastOk: null, lastFail: fails.timer, alert: null, note: null });
+  return rows;
+}
 async function handleTimer(request, env) {
   checkAdmin(request, env);
   const state = await loadTimer(env);
@@ -4668,7 +4783,9 @@ async function handleTimer(request, env) {
     // 0.22.0: the occupancy runners' heartbeats and the last fold, straight from D1, for the usage page.
     let occ = null;
     if (env.DB) { try { occ = { ...(await occStatus(env.DB)), silentLimitMin: RUNNERS_SILENT_MIN, foldLateH: FOLD_LATE_H, inWorker: occInWorker(env) }; } catch (e) { occ = { error: e.message }; } }
-    return json(request, { state, appId: env.GH_APP_ID || null, keySet: !!env.GH_APP_KEY, occ });
+    let rows = null;
+    try { rows = await timerRows(env, state, occ); } catch (e) { rows = { error: e.message }; }
+    return json(request, { state, rows, appId: env.GH_APP_ID || null, keySet: !!env.GH_APP_KEY, occ });
   }
   const steps = [];
   try {
@@ -5246,9 +5363,12 @@ async function occTick(env, at = Date.now()) {
   let liveInfo = null;
   try {
     liveInfo = await runLive(env, { fr: frOn, frIndex: () => rawIndexOf(FR_INDEX_URL), ptIndex: () => rawIndexOf(PT_INDEX_URL) });
-    for (const cc of ["FR", "PT"]) if (liveInfo[cc] && !liveInfo[cc].ok) console.log(`${cc} live failed:`, liveInfo[cc].error);
+    for (const cc of ["FR", "PT"]) if (liveInfo[cc] && !liveInfo[cc].ok) {
+      console.log(`${cc} live failed:`, liveInfo[cc].error);
+      await timerFail(env, cc.toLowerCase(), `${cc} live: ${liveInfo[cc].error || "failed"}`, at);
+    }
     frSnapState = ptSnapState = null; // this copy reads the new rows at once
-  } catch (e) { console.log("Live job", e.message); }
+  } catch (e) { console.log("Live job", e.message); await timerFail(env, "pt", `live job: ${e.message}`, at); }
   if (!setting(env, "occupancy")) return;
   const every = occEveryMin(env);
   if (Math.floor(new Date(at).getUTCMinutes() / 5) % (every / 5 | 0 || 1) !== 0) return;

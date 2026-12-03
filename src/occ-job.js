@@ -189,6 +189,13 @@ class Pacer {
       this.why[src] = `paused until ${r.until}`; // 0.27.0: full UTC times in log texts, formatted by the page
       return false;
     }
+    // 0.32.0: 30 calm minutes after a pause count also when the slower interval isn't over yet (every 30 would
+    // otherwise only notice at its next read).
+    const calm = parseT(r.calmSince);
+    if (r.every !== this.levels[0] && calm && (this.now - calm) / 1000 >= CALM_BACK_MIN * 60) {
+      r.every = this.levels[0]; r.calmSince = iso(this.now);
+      this.log(`${src}: calm for ${CALM_BACK_MIN} min, back to every ${r.every} min`);
+    }
     if (last && (ref - last) / 1000 < (r.every - 2) * 60) {
       const nxt = iso(last + r.every * 60000);
       this.log(`${src}: read every ${r.every} min for now, next after ${nxt}`);

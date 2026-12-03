@@ -827,6 +827,11 @@ class Pacer:
             log(f"{src}: paused until {r['until']} (rate limited), every {r['every']} min")
             self.why[src] = f"paused until {r['until']}"
             return False
+        calm = self._t(r.get("calmSince") or "")  # 3 Dec 2026: also before the slower interval is over
+        if r["every"] != self.levels[0] and calm and (self.now - calm).total_seconds() >= CALM_BACK_MIN * 60:
+            r["every"] = self.levels[0]
+            r["calmSince"] = self._iso(self.now)
+            log(f"{src}: calm for {CALM_BACK_MIN} min, back to every {r['every']} min")
         if last and (self.now - last).total_seconds() < (r["every"] - 2) * 60:
             nxt = self._iso(last + datetime.timedelta(minutes=r["every"]))
             log(f"{src}: read every {r['every']} min for now, next after {nxt}")

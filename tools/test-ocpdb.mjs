@@ -84,13 +84,25 @@ check("calm run 5 min after the pause: still every 15 (30 calm minutes needed)",
 r = await run(55);
 check("30 calm minutes after the pause: back to every 5 at once", r.pace.every === 5, JSON.stringify(r.pace));
 
+// 4b. At every 30: a run 30 calm minutes after the pause is read even though its 30 minutes aren't over.
+let p0 = JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key = 'pace'").get().body);
+p0.OCPDB = { ...p0.OCPDB, every: 30, until: "2026-12-03T17:41:00Z", calmSince: "2026-12-03T17:41:00Z", last: "2026-12-03T17:31:00Z", tick: "2026-12-03T17:31:00Z" };
+env.DB.db.prepare("UPDATE occ_state SET body = ? WHERE key = 'pace'").run(JSON.stringify(p0));
+refuse = new Set();
+r = await run(71); // 17:46: 5 min calm, every 30 → skipped
+check("every 30, 5 calm minutes: not due yet", r.line.due === 0, JSON.stringify(r.line));
+r = await run(86); // 18:01: 30 min since the last read, only 20 calm: read, still every 30
+check("every 30, 20 calm minutes: read by its interval, still every 30", r.line.due === 1 && r.pace.every === 30, JSON.stringify(r.pace));
+r = await run(96); // 18:11: 30 calm minutes, 10 min since the last read: due anyway (was: wait until 18:31)
+check("every 30, 30 calm minutes: due 10 min after the last read and back to every 5", r.line.due === 1 && r.pace.every === 5, JSON.stringify(r.line));
+
 // 5. A brand that fails 4 times without stopping the run (no Retry-After): the others are read, it goes first next.
 refuse = new Set(["tesla"]);
 globalThis.fetch = ((f) => async (url) => { const r = await f(url); return r.status === 429 ? new Response("", { status: 429 }) : r; })(globalThis.fetch);
-r = await run(60);
+r = await run(101);
 check("a brand failing its 4 tries (no stop): 4/5 brands, it goes first next run", r.line.brands === 4 && !r.line.stop && JSON.stringify(r.pace.missed) === '["tesla"]', JSON.stringify([r.line, r.pace.missed]));
 refuse = new Set();
-r = await run(65);
+r = await run(106);
 check("…and is asked first in that next run", r.order[0] === "tesla" && r.line.brands === 5 && r.pace.missed === undefined, r.order.join(","));
 
 // 6. The usage page's run line (Playwright), when available.

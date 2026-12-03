@@ -2,6 +2,7 @@
 // the answers are merged in the brands' own order, the run line carries how many brands answered, and 30 calm
 // minutes after a pause bring the source straight back to every 5 min (was 30 min × stops in 6 h per level).
 // Plus the usage page's run line: "1,729 sites · 5/6 brands" instead of "1,729/6".
+// Worker 0.33.0 (3 Dec evening): at most 3 brands per run, read longest ago first (section 7).
 // Run: node tools/test-ocpdb.mjs  (no network; timers are instant; the page part needs Playwright + Chromium)
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -30,7 +31,7 @@ const KEYS = ["ionity", "fastned", "enbw", "aral", "tesla"];
 const NAME = { ionity: "IONITY", fastned: "Fastned", enbw: "EnBW", aral: "Aral", tesla: "Tesla" };
 const brands = KEYS.map((key) => ({ key, live: new RegExp(NAME[key], "i"), evse: /^$/ }));
 let refuse = new Set(), order = [];
-globalThis.fetch = async (url) => {
+const fetch0 = globalThis.fetch = async (url) => {
   const u = new URL(String(url));
   if (u.hostname.includes("ndw")) return new Response("", { status: 404 });
   const term = u.searchParams.get("operator_name");
@@ -45,12 +46,12 @@ globalThis.fetch = async (url) => {
   return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
 };
 
-const env = { DB: fakeD1() };
+let env = { DB: fakeD1() };
 const T = Date.parse("2026-12-03T16:35:00Z");
-async function run(min) {
+async function run(min, per = 99) { // 99: every brand each run (the 0.32.0 checks); 0.33.0 default is 3
   order = [];
   const now = T + min * 60000;
-  const r = await runOccupancy(env, { brands, now, tick: now, fold: false });
+  const r = await runOccupancy(env, { brands, now, tick: now, fold: false, ocpdbPerRun: per });
   const pace = JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key = 'pace'").get().body).OCPDB;
   return { line: r.line?.OCPDB, pace, order: [...order] };
 }
@@ -105,6 +106,23 @@ refuse = new Set();
 r = await run(106);
 check("…and is asked first in that next run", r.order[0] === "tesla" && r.line.brands === 5 && r.pace.missed === undefined, r.order.join(","));
 
+// 7. Worker 0.33.0: 3 brands per run, read longest ago first; a refused brand goes first next run.
+globalThis.fetch = fetch0;
+env = { DB: fakeD1() };
+refuse = new Set();
+const rot = [];
+for (const m of [0, 10, 20]) rot.push(await run(m, null));
+check("turns: 3 brands per run, oldest read first (ionity,fastned,enbw | aral,tesla,ionity | fastned,enbw,ionity)",
+  rot.map((x) => x.order.join(",")).join(" | ") === "ionity,fastned,enbw | aral,tesla,ionity | fastned,enbw,ionity", rot.map((x) => x.order.join(",")).join(" | "));
+check("turns: the line says 3/3 brands of 5 followed", rot[0].line.of === 3 && rot[0].line.brands === 3 && rot[0].line.followed === 5, JSON.stringify(rot[0].line));
+check("turns: every brand has a last read time", KEYS.every((k) => rot[2].pace.readAt?.[k]), JSON.stringify(rot[2].pace.readAt));
+refuse = new Set(["tesla"]);
+r = await run(30, null); // asks aral, tesla (read at 10), ionity (20, first in order); tesla refused with RA 90 → stop
+check("turns: a stop leaves the refused brand first for next time", r.order.join(",") === "aral,tesla" && JSON.stringify(r.pace.missed) === '["tesla","ionity"]', JSON.stringify([r.order, r.pace.missed]));
+refuse = new Set();
+r = await run(60, null);
+check("turns: after the pause the missed brands are asked, 3 of them", r.order.join(",") === "tesla,ionity,fastned" && r.line.brands === 3 && r.pace.missed === undefined, r.order.join(","));
+
 // 6. The usage page's run line (Playwright), when available.
 globalThis.setTimeout = realSetTimeout;
 let chromium = null;
@@ -120,11 +138,13 @@ else {
     const t = "2026-12-03T16:35:32Z";
     const nu = { t, OCPDB: { due: 1, calls: 12, ok: { 1: 2, 2: 2, 4: 1 }, refused: 7, stop: "OCPDB: HTTP 429", read: 1402, of: 6, brands: 4 } };
     const old = { t, OCPDB: { due: 1, calls: 6, ok: { 1: 6 }, read: 1729, of: 6 } };
-    return { nu: olRunLine(nu, "OCPDB"), old: olRunLine(old, "OCPDB"), resNu: olRes(nu.OCPDB), resOk: olRes({ ...nu.OCPDB, stop: undefined, brands: 6, fail: 0 }) };
+    const turn = { t, OCPDB: { due: 1, calls: 3, ok: { 1: 3 }, read: 820, of: 3, brands: 3, followed: 6 } };
+    return { turn: olRunLine(turn, "OCPDB"), resTurn: olRes(turn.OCPDB), nu: olRunLine(nu, "OCPDB"), old: olRunLine(old, "OCPDB"), resNu: olRes(nu.OCPDB), resOk: olRes({ ...nu.OCPDB, stop: undefined, brands: 6, fail: 0 }) };
   });
   check("page: a stopped run reads \"1,402 sites · 4/6 brands\"", /1,402 sites · 4\/6 brands/.test(res.nu), res.nu);
   check("page: an older line reads \"1,729 sites · 6 brands\" (not 1,729/6)", /1,729 sites · 6 brands/.test(res.old) && !/1,729\/6/.test(res.old), res.old);
   check("page: 4 of 6 brands is orange at 67%", res.resNu.c === "o" && Math.abs(res.resNu.f - 4 / 6) < 1e-9, JSON.stringify(res.resNu));
+  check("page: a turn reads \"820 sites · 3/3 brands (of 6, in turns)\", green", /820 sites · 3\/3 brands \(of 6, in turns\)/.test(res.turn) && res.resTurn.c === "g", res.turn);
   check("page: 6 of 6 without a stop is green", res.resOk.c === "g" && res.resOk.f === 1, JSON.stringify(res.resOk));
   await browser.close();
 }

@@ -119,6 +119,7 @@ TRIES = 4                                 # attempts per call (the first plus 3 
 LONG_RA_S = 60                            # a Retry-After longer than this: stop the source for the run
 RETRY = {"NDW": (1, 40), "OCPDB": (5, 60), "E-Control": (2, 20), "NDW file": (3, 30)}  # first wait (s, doubles), waiting budget per run
 OCPDB_GAP_S = 10                          # between OCPDB calls (one per brand); 2 until 30 Nov (Worker 0.27.0), see src/occ-job.js
+OCPDB_PER_RUN = 3                         # brands per run, read longest ago first (3 Dec 2026 evening, Worker 0.33.0)
 NDW_FILE = "https://opendata.ndw.nu/charging_point_locations.geojson.gz"
 NDW_FILE_EVERY_H = 6                      # compare the file with box reads this often (28 Nov 2026)
 NDW_FILE_FRESH_MIN = 15                   # the file's newest last_updated must be at most this old
@@ -641,7 +642,17 @@ def de_coords(loc):
         return None
 
 
-def de_sites(brands, first=()):
+def de_ask_order(brands, first=(), read_at=None, per=OCPDB_PER_RUN):
+    """Worker 0.33.0 deAskOrder: missed brands first, then the ones read longest ago (never read first), ties in
+    the brands' own order; at most per brands."""
+    read_at = read_at or {}
+    by_key = {b["key"]: b for b in brands}
+    lead = [by_key[k] for k in dict.fromkeys(first or ()) if k in by_key]
+    rest = sorted((b for b in brands if b not in lead), key=lambda b: (read_at.get(b["key"]) or "", brands.index(b)))
+    return (lead + rest)[:max(1, per or len(brands))]
+
+
+def de_sites(brands, first=(), read_at=None, per=OCPDB_PER_RUN):
     """All of Germany: per brand one OCPDB call (operator_name contains the brand), grouped into sites
     like the Worker's summariseDe (the same charger can come twice: operator feed and federal register;
     merged by EVSE id, a live status wins; sites on the other side of the road stay apart).
@@ -649,9 +660,7 @@ def de_sites(brands, first=()):
     the brands' own order. Returns (sites, calls, missed brand keys)."""
     locs, calls, got = {}, 0, {}
     src = SRC["OCPDB"]
-    by_key = {b["key"]: b for b in brands}
-    lead = [by_key[k] for k in dict.fromkeys(first or ()) if k in by_key]
-    ask = lead + [b for b in brands if b not in lead]
+    ask = de_ask_order(brands, first, read_at, per)
     for n, b in enumerate(ask):
         term = DE_OPERATOR.get(b["key"], b["key"])
         url = f"{OCPDB}?operator_name={urllib.parse.quote(term)}&limit={OCPDB_MAX}"
@@ -728,7 +737,7 @@ def de_sites(brands, first=()):
         free = sum(1 for p in pts if p["st"] == "AVAILABLE")
         key = "de:" + min((lid for lid, _ in members), key=lambda x: (len(x), x))
         out[key] = ({"b": b, "cc": de_country(members[0][1]), "lat": round(lat, 5), "lon": round(lon, 5), "n": name}, (free, len(pts)))
-    return out, calls, missed
+    return out, calls, missed, len(ask), list(got)
 
 
 # ------------------------------------------------------------------ E-Control via the Worker (AT)
@@ -1177,12 +1186,13 @@ def main():
     pt = pt_sites(opt.get("--pt"), followed)
     readings.update(fr)
     readings.update(pt)
-    de, de_calls, de_missed = {}, 0, None
+    de, de_calls, de_missed, de_asked, de_got = {}, 0, None, 0, []
     oc_due = pacer.due("OCPDB")
     if oc_due:
         oc_rec = pacer.rec("OCPDB")
+        read_at = oc_rec.get("readAt") if isinstance(oc_rec.get("readAt"), dict) else {}
         try:
-            de, de_calls, de_missed = de_sites(brands, oc_rec.get("missed") or ())
+            de, de_calls, de_missed, de_asked, de_got = de_sites(brands, oc_rec.get("missed") or (), read_at)
         except Exception as e:
             log("DE failed:", e)
             SRC["OCPDB"].failed += 1
@@ -1191,6 +1201,10 @@ def main():
             oc_rec["missed"] = de_missed
         elif de_missed is not None:
             oc_rec.pop("missed", None)
+        stamp_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for k in de_got:
+            read_at[k] = stamp_now
+        oc_rec["readAt"] = {k: v for k, v in read_at.items() if k in followed}
         pacer.done("OCPDB", SRC["OCPDB"])
     readings.update(de)
     at, at_calls = {}, 0
@@ -1251,8 +1265,8 @@ def main():
             "NDW": entry("NDW", nl_due, SRC["NDW"], (compare or {}).get("same") if compare else nl_count, (compare or {}).get("compared") if compare else nl_of,
                          mode="check" if compare else nl_mode, box=nl_cursor,
                          rate=round(1 / max(PACE.slowest, 1e-3), 2) if PACE.calls else None),
-            "OCPDB": entry("OCPDB", oc_due, SRC["OCPDB"], sum(1 for i, _ in de.values() if i["cc"] == "DE"), len(brands),
-                           **({"brands": len(brands) - len(de_missed)} if de_missed is not None else {})),
+            "OCPDB": entry("OCPDB", oc_due, SRC["OCPDB"], sum(1 for i, _ in de.values() if i["cc"] == "DE"), de_asked or len(brands),
+                           **({"brands": len(de_got), "followed": len(brands)} if de_missed is not None else {})),
             "E-Control": entry("E-Control", at_due, SRC["E-Control"], len(at)),
             "FR": {"due": 1, "read": len(fr), **({"why": NOTES["FR"]} if "FR" in NOTES else {})},
             "PT": {"due": 1, "read": len(pt), **({"why": NOTES["PT"]} if "PT" in NOTES else {})}}

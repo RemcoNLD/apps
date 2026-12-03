@@ -43,6 +43,11 @@ const RETRY = { "NDW file": [3, 30], OCPDB: [5, 60], "E-Control": [2, 20] }; // 
 // addresses are shared); 5 runs then ran out of tries and the pause + slower pace left hours at every 10 min.
 // Six calls 10 s apart add ~40 s to a run (lock 9 min, cron wall time 15 min).
 const OCPDB_GAP_S = 10;
+// 0.33.0 (3 Dec): at most this many brands per run, the ones read longest ago first (missed brands before
+// those). On 3 Dec evening OCPDB refused ~50% of calls (02 Dec daytime 15–20%) and the share rose as runs got
+// fewer, so the refusals are MobiData BW's, not our pace; six calls a run nearly always met a refusal streak
+// and a stop. Three calls a run: with 6 brands each brand every 10 min (the app bridges gaps up to 30 min).
+const OCPDB_PER_RUN = 3;
 const NDW_FILE_FRESH_MIN = 15;
 const LOG_TZ = "Europe/Amsterdam";
 const FAIL_SHARE = 0.2;
@@ -383,12 +388,19 @@ function deCoords(loc) {
 }
 // first (0.32.0): brand keys a stopped run didn't read go first, so a stop never leaves the same brands stale
 // twice. The answers are merged in the brands' own order, so the result doesn't depend on the call order.
-async function deSites(brands, src, log, first = []) {
-  const locs = new Map(), got = new Map();
-  let calls = 0;
+// readAt (0.33.0): {brand key: ISO time of its last answer}; per: brands asked this run (oldest read first).
+export function deAskOrder(brands, first = [], readAt = {}, per = OCPDB_PER_RUN) {
   const byKey = new Map(brands.map((b) => [b.key, b]));
   const lead = [...new Set(first)].filter((k) => byKey.has(k)).map((k) => byKey.get(k));
-  const ask = [...lead, ...brands.filter((b) => !lead.includes(b))];
+  const at = (b) => parseT(readAt[b.key]) || 0;
+  const rest = brands.map((b, i) => [b, i]).filter(([b]) => !lead.includes(b))
+    .sort((x, y) => at(x[0]) - at(y[0]) || x[1] - y[1]).map(([b]) => b);
+  return [...lead, ...rest].slice(0, Math.max(1, per || brands.length));
+}
+async function deSites(brands, src, log, first = [], readAt = {}, per = OCPDB_PER_RUN) {
+  const locs = new Map(), got = new Map();
+  let calls = 0;
+  const ask = deAskOrder(brands, first, readAt, per);
   for (let n = 0; n < ask.length; n++) {
     const b = ask[n];
     const term = DE_OPERATOR[b.key] || b.key;
@@ -448,7 +460,7 @@ async function deSites(brands, src, log, first = []) {
     const key = "de:" + members.map(([lid]) => lid).sort((a, c) => a.length - c.length || (a < c ? -1 : a > c ? 1 : 0))[0];
     out[key] = [{ b, cc: deCountry(members[0][1]), lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5, n: name }, [free, pts.length]];
   }
-  return [out, calls, missed];
+  return [out, calls, missed, ask.length, [...got.keys()]];
 }
 
 // ---------------------------------------------------------------- AT: E-Control through the Worker's own code
@@ -665,13 +677,18 @@ export async function runOccupancy(env, opts) {
     pacer.why.NDW = nlMode === "file" ? "not needed: the file had everything" : "boxes: only in the GitHub job";
 
     // DE
-    let de = {}, deCalls = 0, deMissed = null;
+    let de = {}, deCalls = 0, deMissed = null, deAsked = 0, deGot = [];
     const ocDue = pacer.due("OCPDB");
     if (ocDue) {
       const ocRec = pacer.rec("OCPDB");
-      try { [de, deCalls, deMissed] = await deSites(brands, SRC.OCPDB, log, ocRec.missed || []); }
+      const readAt = ocRec.readAt && typeof ocRec.readAt === "object" ? ocRec.readAt : {};
+      const per = opts.ocpdbPerRun ?? OCPDB_PER_RUN;
+      try { [de, deCalls, deMissed, deAsked, deGot] = await deSites(brands, SRC.OCPDB, log, ocRec.missed || [], readAt, per); }
       catch (e) { log("DE failed:", e.message); SRC.OCPDB.failed++; SRC.OCPDB.bad(e); }
       if (deMissed?.length) ocRec.missed = deMissed; else if (deMissed) delete ocRec.missed;
+      for (const k of deGot) readAt[k] = iso(now);
+      for (const k of Object.keys(readAt)) if (!followed.has(k)) delete readAt[k];
+      ocRec.readAt = readAt;
       pacer.done("OCPDB", SRC.OCPDB);
     }
     Object.assign(readings, de);
@@ -733,8 +750,10 @@ export async function runOccupancy(env, opts) {
         fileInfo ? { bytes: fileInfo.bytes, features: fileInfo.features, ageMin: fileInfo.ageMin, error: fileInfo.error,
           lastMod: fileInfo.lastMod, cache: fileInfo.cache, cacheAge: fileInfo.cacheAge } : {}),
       NDW: { due: 0, why: pacer.why.NDW, mode: nlMode || undefined },
-      // of = brands asked; brands = how many answered (0.32.0; the page showed "1,729/6", sites over brands)
-      OCPDB: entry("OCPDB", ocDue, SRC.OCPDB, deRead, brands.length, deMissed ? { brands: brands.length - deMissed.length } : {}),
+      // of = brands asked; brands = how many answered (0.32.0; the page showed "1,729/6", sites over brands);
+      // 0.33.0: asked = this run's turn (at most OCPDB_PER_RUN), followed = all brands
+      OCPDB: entry("OCPDB", ocDue, SRC.OCPDB, deRead, deAsked || brands.length,
+        deMissed ? { brands: deGot.length, followed: brands.length } : {}),
       "E-Control": entry("E-Control", atDue, SRC["E-Control"], Object.keys(at).length),
       FR: { due: 1, read: Object.keys(fr).length, ...(notes.FR ? { why: notes.FR } : {}) },
       PT: { due: 1, read: Object.keys(pt).length, ...(notes.PT ? { why: notes.PT } : {}) } };

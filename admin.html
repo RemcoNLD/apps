@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.16.2"><!-- shown on the apps page; raise with each change -->
+<meta name="app-version" content="0.16.3"><!-- shown on the apps page; raise with each change -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Usage · EVailability</title>
@@ -496,7 +496,7 @@ function qosHtml(d) {
 const OL_URL = (date) => `${WORKER}/occupancy/log?date=${date}`;
 const OL_SOURCES = [
   ["NL", "NDW (Netherlands)", "Since 28 Nov one download of NDW’s whole-country file per run (~4.5 MB, every Dutch charge point with its live status); when that fails or is stale, one call per planned box of Dutch sites, and every 6 h the boxes as a check against the file. Complete = every followed Dutch site read."],
-  ["OCPDB", "OCPDB (Germany)", "One call per followed brand, 10 s apart (2 s until 30 Nov); complete = every brand answered. A call refused 4 times (or 60 s of waiting) stops the run: OCPDB then pauses 10 min and is read every 10 min until it has been calm for 1–2 h."],
+  ["OCPDB", "OCPDB (Germany)", "One call per followed brand, 10 s apart (2 s until 30 Nov); complete = every brand answered. A call refused 4 times (or 60 s of waiting) stops the run: OCPDB then pauses 10 min, is read one step slower, and goes back to every 5 min after 30 calm minutes (since 3 Dec; was 1–2 h per step). The brands a stopped run didn’t read go first in the next run. A run line shows the sites read and how many brands answered (e.g. 5/6)."],
   ["E-Control", "E-Control (Austria)", "Through the Worker, a few sites per call."],
   ["FR", "France snapshot", "Read every run from the France live snapshot (no outside calls)."],
   ["PT", "Portugal snapshot", "Read every run from the Portugal live snapshot (no outside calls)."],
@@ -521,6 +521,8 @@ function olRes(e) {
   if (!e) return { f: 0, c: "n" };
   if (!e.due) return { f: 0, c: "p" };
   const stopped = !!e.stop || (e.fail || 0) > 0;
+  // OCPDB (0.16.3): of = brands asked, brands = brands answered (read counts sites); older lines: no brands
+  if (e.of && e.brands != null) { const f = Math.min(1, e.brands / e.of); return { f: stopped && f >= 1 ? 0.99 : f, c: f >= 1 && !stopped ? "g" : f > 0 ? "o" : "r" }; }
   if (e.of) { const f = Math.min(1, (e.read || 0) / e.of); return { f: stopped && f >= 1 ? 0.99 : f, c: f >= 1 && !stopped ? "g" : f > 0 ? "o" : "r" }; }
   if (e.read > 0) return { f: stopped ? 0.5 : 1, c: stopped ? "o" : "g" };
   return { f: 0, c: e.why ? "r" : "r" };
@@ -535,7 +537,9 @@ function olRunLine(r, k) {
   if (!e) return `<div>${t}–</div>`;
   if (!e.due) return `<div class="muted">${t}skipped: ${esc(olTimes(e.why, r.t) || "not due")}</div>`;
   const res = olRes(e);
-  const read = e.of ? `${fmt(e.read || 0)}/${fmt(e.of)}` : `${fmt(e.read || 0)} read`;
+  const read = k === "OCPDB" && e.of
+    ? `${fmt(e.read || 0)} sites · ${e.brands != null ? `${e.brands}/${e.of}` : e.of} brands` // was "1,729/6" (3 Dec)
+    : e.of ? `${fmt(e.read || 0)}/${fmt(e.of)}` : `${fmt(e.read || 0)} read`;
   const bits = [read];
   if (e.via === "file") bits.push(`file${e.bytes ? ` ${(e.bytes / 1048576).toFixed(1)} MB` : ""}${e.ageMin != null ? `, ${e.ageMin} min old` : ""}`);
   if (e.via === "boxes") bits.push(`boxes${e.fileErr ? ` (file: ${esc(e.fileErr)})` : ""}`);

@@ -1,0 +1,120 @@
+// Worker 0.32.0 (3 Dec 2026): OCPDB after a stop. The brands a stopped run didn't read go first in the next run,
+// the answers are merged in the brands' own order, the run line carries how many brands answered, and 30 calm
+// minutes after a pause bring the source straight back to every 5 min (was 30 min × stops in 6 h per level).
+// Plus the usage page's run line: "1,729 sites · 5/6 brands" instead of "1,729/6".
+// Run: node tools/test-ocpdb.mjs  (no network; timers are instant; the page part needs Playwright + Chromium)
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+const require = createRequire(import.meta.url);
+let fails = 0;
+const check = (name, ok, info = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` (${info})`}`); if (!ok) fails++; };
+
+function fakeD1() {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  const stmt = (sql, args = []) => ({
+    bind: (...a) => stmt(sql, a),
+    run: async () => { db.prepare(sql).run(...args); return { success: true }; },
+    all: async () => ({ results: db.prepare(sql).all(...args).map((r) => ({ ...r })) }),
+    first: async (col) => { const r = db.prepare(sql).get(...args); return r ? (col ? r[col] : { ...r }) : null; },
+  });
+  return { prepare: (sql) => stmt(sql), batch: async (list) => { for (const x of list) await x.run(); return []; }, db };
+}
+
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (f) => realSetTimeout(f, 0); // the job's waits (10 s gaps, retry back-off) take no time here
+const { runOccupancy } = await import("../src/occ-job.js");
+console.log = ((orig) => (...a) => { if (!String(a[0]).startsWith("Occ")) orig(...a); })(console.log);
+
+const KEYS = ["ionity", "fastned", "enbw", "aral", "tesla"];
+const NAME = { ionity: "IONITY", fastned: "Fastned", enbw: "EnBW", aral: "Aral", tesla: "Tesla" };
+const brands = KEYS.map((key) => ({ key, live: new RegExp(NAME[key], "i"), evse: /^$/ }));
+let refuse = new Set(), order = [];
+globalThis.fetch = async (url) => {
+  const u = new URL(String(url));
+  if (u.hostname.includes("ndw")) return new Response("", { status: 404 });
+  const term = u.searchParams.get("operator_name");
+  const key = KEYS.find((k) => NAME[k] === term);
+  order.push(key);
+  if (refuse.has(key)) return new Response("", { status: 429, headers: { "Retry-After": "90" } }); // > 60 s: stops the run
+  // One location per brand, plus one shared location (id 99) that both IONITY and Aral list.
+  const loc = (id, op, lat) => ({ id, name: `${op} ${id}`, country: "DEU", operator: { name: op }, coordinates: { latitude: String(lat), longitude: "9.0" },
+    evses: [{ uid: `E${id}`, status: "AVAILABLE", connectors: [{ max_electric_power: 150000 }] }] });
+  const items = [loc(KEYS.indexOf(key) + 1, term, 50 + KEYS.indexOf(key))];
+  if (key === "ionity" || key === "aral") items.push(loc(99, "IONITY Aral", 49));
+  return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+};
+
+const env = { DB: fakeD1() };
+const T = Date.parse("2026-12-03T16:35:00Z");
+async function run(min) {
+  order = [];
+  const now = T + min * 60000;
+  const r = await runOccupancy(env, { brands, now, tick: now, fold: false });
+  const pace = JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key = 'pace'").get().body).OCPDB;
+  return { line: r.line?.OCPDB, pace, order: [...order] };
+}
+
+// 1. EnBW keeps refusing: a stop after IONITY and Fastned answered; Aral and Tesla not tried.
+refuse = new Set(["enbw"]);
+let r = await run(0);
+check("stop: IONITY, Fastned read, EnBW refused (Retry-After 90 s), Aral/Tesla wait", JSON.stringify(r.order) === '["ionity","fastned","enbw"]', r.order.join(","));
+check("stop: the line says 2 of 5 brands answered", r.line.brands === 2 && r.line.of === 5 && !!r.line.stop, JSON.stringify(r.line));
+check("stop: the brands not read are kept for the next run", JSON.stringify(r.pace.missed) === '["enbw","aral","tesla"]', JSON.stringify(r.pace.missed));
+check("stop: paused 10 min, then every 10", r.pace.every === 10 && r.pace.until === "2026-12-03T16:45:00Z", JSON.stringify(r.pace));
+
+// 2. 15 min later EnBW still refuses: the missed brands go first, so EnBW is first and Aral/Tesla wait again.
+r = await run(15);
+check("next run starts with the brands the stop left (EnBW first)", r.order[0] === "enbw", r.order.join(","));
+check("second stop: every 15, nothing else read", r.pace.every === 15 && r.line.brands === 0, JSON.stringify(r.line));
+check("second stop: EnBW, Aral, Tesla stay first next time, then IONITY, Fastned", JSON.stringify(r.pace.missed) === '["enbw","aral","tesla","ionity","fastned"]', JSON.stringify(r.pace.missed));
+
+// 3. OCPDB answers again. Pause until 16:35+15+10 = 17:00; a run at 17:05 reads everything, missed first.
+refuse = new Set();
+r = await run(30);
+check("calm run: every brand read, the line says 5/5", r.line.brands === 5 && !r.line.stop, JSON.stringify(r.line));
+check("calm run: the missed list is cleared", r.pace.missed === undefined, JSON.stringify(r.pace));
+check("calm run: the shared location goes to the same brand as before 0.32.0, whatever the call order", (() => {
+  const t = env.DB.db.prepare("SELECT body FROM occ_tiles").all().map((x) => JSON.parse(x.body).sites);
+  const s = Object.assign({}, ...t)["de:99"];
+  return s && s.b === "aral"; // merged in the brands' own order: Aral (after IONITY) wins, as before 0.32.0
+})(), "");
+check("calm run 5 min after the pause: still every 15 (30 calm minutes needed)", r.pace.every === 15, JSON.stringify(r.pace));
+// 4. 17:30, 30 min after the pause ended: straight back to every 5 (the old rule: 60 min per level with 2 stops).
+r = await run(55);
+check("30 calm minutes after the pause: back to every 5 at once", r.pace.every === 5, JSON.stringify(r.pace));
+
+// 5. A brand that fails 4 times without stopping the run (no Retry-After): the others are read, it goes first next.
+refuse = new Set(["tesla"]);
+globalThis.fetch = ((f) => async (url) => { const r = await f(url); return r.status === 429 ? new Response("", { status: 429 }) : r; })(globalThis.fetch);
+r = await run(60);
+check("a brand failing its 4 tries (no stop): 4/5 brands, it goes first next run", r.line.brands === 4 && !r.line.stop && JSON.stringify(r.pace.missed) === '["tesla"]', JSON.stringify([r.line, r.pace.missed]));
+refuse = new Set();
+r = await run(65);
+check("…and is asked first in that next run", r.order[0] === "tesla" && r.line.brands === 5 && r.pace.missed === undefined, r.order.join(","));
+
+// 6. The usage page's run line (Playwright), when available.
+globalThis.setTimeout = realSetTimeout;
+let chromium = null;
+try { ({ chromium } = require(process.env.PLAYWRIGHT || "/home/claude/.npm-global/lib/node_modules/@playwright/mcp/node_modules/playwright")); } catch (_) {}
+if (!chromium) console.log("skip: page check (no Playwright)");
+else {
+  const html = readFileSync(new URL("../admin.html", import.meta.url), "utf8");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome" });
+  const page = await browser.newPage();
+  await page.route("**/*", (rt) => rt.fulfill({ status: 404, body: "" })); // no Worker here
+  await page.setContent(html);
+  const res = await page.evaluate(() => {
+    const t = "2026-12-03T16:35:32Z";
+    const nu = { t, OCPDB: { due: 1, calls: 12, ok: { 1: 2, 2: 2, 4: 1 }, refused: 7, stop: "OCPDB: HTTP 429", read: 1402, of: 6, brands: 4 } };
+    const old = { t, OCPDB: { due: 1, calls: 6, ok: { 1: 6 }, read: 1729, of: 6 } };
+    return { nu: olRunLine(nu, "OCPDB"), old: olRunLine(old, "OCPDB"), resNu: olRes(nu.OCPDB), resOk: olRes({ ...nu.OCPDB, stop: undefined, brands: 6, fail: 0 }) };
+  });
+  check("page: a stopped run reads \"1,402 sites · 4/6 brands\"", /1,402 sites · 4\/6 brands/.test(res.nu), res.nu);
+  check("page: an older line reads \"1,729 sites · 6 brands\" (not 1,729/6)", /1,729 sites · 6 brands/.test(res.old) && !/1,729\/6/.test(res.old), res.old);
+  check("page: 4 of 6 brands is orange at 67%", res.resNu.c === "o" && Math.abs(res.resNu.f - 4 / 6) < 1e-9, JSON.stringify(res.resNu));
+  check("page: 6 of 6 without a stop is green", res.resOk.c === "g" && res.resOk.f === 1, JSON.stringify(res.resOk));
+  await browser.close();
+}
+console.log(fails ? `${fails} failed` : "all passed");
+process.exit(fails ? 1 : 0);

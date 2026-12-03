@@ -28,10 +28,12 @@ const SLOT_MIN = 5;
 const SLOTS = 24 * 60 / SLOT_MIN;
 const PACE_LEVELS = [5, 10, 15, 30];
 const PAUSE_MIN = 10;
-const CALM_MIN = 60;
 const PACE_V = 4;
 const PAUSE_SLACK_S = 60;
-const CALM_STEP_MIN = 30;
+// 0.32.0 (3 Dec): after a pause, 30 calm minutes bring a source straight back to the fastest level. On 3 Dec
+// OCPDB refused ~30% of calls all day whatever the pace (13 of 30 calls at every 30 min, 16–17 UTC), so the old
+// ladder (one level faster per 30 min × stops in the last 6 h, at most 2 h; 4 stops → 2 h per level) only left hours at every 15–30 min without fewer refusals.
+const CALM_BACK_MIN = 30;
 const RECENT_H = 6;
 const TRIES = 4;
 const LONG_RA_S = 60;
@@ -215,10 +217,9 @@ class Pacer {
     }
     r.recent = recent; r.streak = recent.length;
     const calm = parseT(r.calmSince);
-    const need = Math.min(2 * CALM_MIN, CALM_STEP_MIN * Math.max(1, recent.length));
-    if (lvl > 0 && calm && (this.now - calm) / 1000 >= need * 60) {
-      r.every = this.levels[lvl - 1]; r.calmSince = iso(this.now);
-      this.log(`${src}: calm for ${need} min, speeding up: every ${r.every} min`);
+    if (lvl > 0 && calm && (this.now - calm) / 1000 >= CALM_BACK_MIN * 60) {
+      r.every = this.levels[0]; r.calmSince = iso(this.now);
+      this.log(`${src}: calm for ${CALM_BACK_MIN} min, back to every ${r.every} min`);
     }
   }
 }
@@ -373,11 +374,16 @@ function deCoords(loc) {
   const lat = parseFloat(c.latitude ?? c.lat), lon = parseFloat(c.longitude ?? c.lon);
   return Number.isFinite(lat) && Number.isFinite(lon) ? [lat, lon] : null;
 }
-async function deSites(brands, src, log) {
-  const locs = new Map();
+// first (0.32.0): brand keys a stopped run didn't read go first, so a stop never leaves the same brands stale
+// twice. The answers are merged in the brands' own order, so the result doesn't depend on the call order.
+async function deSites(brands, src, log, first = []) {
+  const locs = new Map(), got = new Map();
   let calls = 0;
-  for (let n = 0; n < brands.length; n++) {
-    const b = brands[n];
+  const byKey = new Map(brands.map((b) => [b.key, b]));
+  const lead = [...new Set(first)].filter((k) => byKey.has(k)).map((k) => byKey.get(k));
+  const ask = [...lead, ...brands.filter((b) => !lead.includes(b))];
+  for (let n = 0; n < ask.length; n++) {
+    const b = ask[n];
     const term = DE_OPERATOR[b.key] || b.key;
     const url = `${OCPDB}?operator_name=${encodeURIComponent(term)}&limit=${OCPDB_MAX}`;
     if (n) await sleep(OCPDB_GAP_S);
@@ -386,11 +392,16 @@ async function deSites(brands, src, log) {
       calls++;
       data = await src.call(() => getJson(url, "OCPDB", 120), (e, w) => log(`DE ${b.key}: OCPDB ${e.message}: waiting ${Math.round(w)} s, then once more`));
     } catch (e) {
-      if (src.stopped) { log(`DE ${b.key}: OCPDB still refusing, the other brands wait:`, e.message); break; }
+      if (src.stopped) { log(`DE ${b.key}: OCPDB still refusing, the other brands wait (first next run):`, e.message); break; }
       log(`DE ${b.key}: OCPDB failed:`, e.message);
       continue;
     }
-    const items = Array.isArray(data) ? data : (data.items || []);
+    got.set(b.key, Array.isArray(data) ? data : (data.items || []));
+  }
+  for (const b of brands) {
+    const items = got.get(b.key);
+    if (!items) continue;
+    const term = DE_OPERATOR[b.key] || b.key;
     if (items.length >= OCPDB_MAX) log(`DE ${b.key}: ${items.length} locations, at the page limit: some may be missing`);
     let mine = 0;
     for (const loc of items) {
@@ -398,6 +409,7 @@ async function deSites(brands, src, log) {
     }
     log(`DE ${b.key} (operator_name=${term}): ${items.length} locations, ${mine} of the brand`);
   }
+  const missed = ask.map((b) => b.key).filter((k) => !got.has(k)); // in call order, so the priority holds
   const liveCount = (loc) => (loc.evses || []).filter((e) => e.status && e.status !== "STATIC" && e.status !== "UNKNOWN").length;
   const order = [...locs.entries()].sort((x, y) => (liveCount(y[1][1]) - liveCount(x[1][1])) ||
     ((/^\d+$/.test(x[0]) ? +x[0] : 0) - (/^\d+$/.test(y[0]) ? +y[0] : 0)));
@@ -429,7 +441,7 @@ async function deSites(brands, src, log) {
     const key = "de:" + members.map(([lid]) => lid).sort((a, c) => a.length - c.length || (a < c ? -1 : a > c ? 1 : 0))[0];
     out[key] = [{ b, cc: deCountry(members[0][1]), lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5, n: name }, [free, pts.length]];
   }
-  return [out, calls];
+  return [out, calls, missed];
 }
 
 // ---------------------------------------------------------------- AT: E-Control through the Worker's own code
@@ -646,11 +658,13 @@ export async function runOccupancy(env, opts) {
     pacer.why.NDW = nlMode === "file" ? "not needed: the file had everything" : "boxes: only in the GitHub job";
 
     // DE
-    let de = {}, deCalls = 0;
+    let de = {}, deCalls = 0, deMissed = null;
     const ocDue = pacer.due("OCPDB");
     if (ocDue) {
-      try { [de, deCalls] = await deSites(brands, SRC.OCPDB, log); }
+      const ocRec = pacer.rec("OCPDB");
+      try { [de, deCalls, deMissed] = await deSites(brands, SRC.OCPDB, log, ocRec.missed || []); }
       catch (e) { log("DE failed:", e.message); SRC.OCPDB.failed++; SRC.OCPDB.bad(e); }
+      if (deMissed?.length) ocRec.missed = deMissed; else if (deMissed) delete ocRec.missed;
       pacer.done("OCPDB", SRC.OCPDB);
     }
     Object.assign(readings, de);
@@ -712,7 +726,8 @@ export async function runOccupancy(env, opts) {
         fileInfo ? { bytes: fileInfo.bytes, features: fileInfo.features, ageMin: fileInfo.ageMin, error: fileInfo.error,
           lastMod: fileInfo.lastMod, cache: fileInfo.cache, cacheAge: fileInfo.cacheAge } : {}),
       NDW: { due: 0, why: pacer.why.NDW, mode: nlMode || undefined },
-      OCPDB: entry("OCPDB", ocDue, SRC.OCPDB, deRead, brands.length),
+      // of = brands asked; brands = how many answered (0.32.0; the page showed "1,729/6", sites over brands)
+      OCPDB: entry("OCPDB", ocDue, SRC.OCPDB, deRead, brands.length, deMissed ? { brands: brands.length - deMissed.length } : {}),
       "E-Control": entry("E-Control", atDue, SRC["E-Control"], Object.keys(at).length),
       FR: { due: 1, read: Object.keys(fr).length, ...(notes.FR ? { why: notes.FR } : {}) },
       PT: { due: 1, read: Object.keys(pt).length, ...(notes.PT ? { why: notes.PT } : {}) } };

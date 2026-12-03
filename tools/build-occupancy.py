@@ -107,13 +107,13 @@ SLOT_MIN = 5
 SLOTS = 24 * 60 // SLOT_MIN
 PACE_LEVELS = [5, 10, 15, 30]             # minutes between reads of one source, fastest first
 PAUSE_MIN = 10                            # at least this long without calls after being rate limited
-CALM_MIN = 60                             # a calm hour at a level: one level faster (times the streak, max 4)
 SOFT_RETRY_S = 5                          # NDW 429 asking to wait at most this long: obeyed once per run
 SOFT_BURST_S = 3                          # 429s within this many seconds of that one belong to the same burst
 PACE_V = 4                                # pace.json version: 2 = NDW calmer per second, 3 = planned boxes
                                           # and a steady pace (26 Nov 2026), 4 = retries (28 Nov 2026)
 PAUSE_SLACK_S = 60                        # a pause ending within this many seconds of a run's start is over
-CALM_STEP_MIN = 30                        # calm needed before speeding up: this x push-backs in RECENT_H
+CALM_BACK_MIN = 30                        # after a pause, this many calm minutes: back to the fastest level
+                                          # (3 Dec 2026, Worker 0.32.0; was 30 min x push-backs in RECENT_H per level)
 RECENT_H = 6
 TRIES = 4                                 # attempts per call (the first plus 3 retries)
 LONG_RA_S = 60                            # a Retry-After longer than this: stop the source for the run
@@ -641,13 +641,18 @@ def de_coords(loc):
         return None
 
 
-def de_sites(brands):
+def de_sites(brands, first=()):
     """All of Germany: per brand one OCPDB call (operator_name contains the brand), grouped into sites
     like the Worker's summariseDe (the same charger can come twice: operator feed and federal register;
-    merged by EVSE id, a live status wins; sites on the other side of the road stay apart)."""
-    locs, calls = {}, 0
+    merged by EVSE id, a live status wins; sites on the other side of the road stay apart).
+    first (3 Dec 2026, Worker 0.32.0): brand keys a stopped run didn't read go first; answers are merged in
+    the brands' own order. Returns (sites, calls, missed brand keys)."""
+    locs, calls, got = {}, 0, {}
     src = SRC["OCPDB"]
-    for n, b in enumerate(brands):
+    by_key = {b["key"]: b for b in brands}
+    lead = [by_key[k] for k in dict.fromkeys(first or ()) if k in by_key]
+    ask = lead + [b for b in brands if b not in lead]
+    for n, b in enumerate(ask):
         term = DE_OPERATOR.get(b["key"], b["key"])
         url = f"{OCPDB}?operator_name={urllib.parse.quote(term)}&limit={OCPDB_MAX}"
         if n:
@@ -658,10 +663,16 @@ def de_sites(brands):
                             on_refused=lambda e, w: log(f"DE {b['key']}: OCPDB {e}: waiting {w:.0f} s, then once more"))
         except Exception as e:
             if src.stopped:
-                log(f"DE {b['key']}: OCPDB still refusing, the other brands wait:", e)
+                log(f"DE {b['key']}: OCPDB still refusing, the other brands wait (first next run):", e)
                 break
             log(f"DE {b['key']}: OCPDB failed:", e)
             continue
+        got[b["key"]] = data
+    for b in brands:
+        if b["key"] not in got:
+            continue
+        data = got[b["key"]]
+        term = DE_OPERATOR.get(b["key"], b["key"])
         items = data if isinstance(data, list) else (data.get("items") or [])
         if isinstance(data, dict):
             log(f"DE {b['key']}: answer keys {sorted(data.keys())}, total {data.get('total_count', data.get('count'))}")
@@ -679,6 +690,7 @@ def de_sites(brands):
                 mine += 1
         log(f"DE {b['key']} (operator_name={term}): {len(items)} locations, {mine} of the brand; operators:",
             json.dumps(sorted(ops.items(), key=lambda x: -x[1])[:8], ensure_ascii=False), "countries:", json.dumps(ccs))
+    missed = [b["key"] for b in ask if b["key"] not in got]  # in call order, so the priority holds
 
     # Group into sites: locations of one brand within 80 m, not on opposite sides of the road.
     def live_count(loc):
@@ -716,7 +728,7 @@ def de_sites(brands):
         free = sum(1 for p in pts if p["st"] == "AVAILABLE")
         key = "de:" + min((lid for lid, _ in members), key=lambda x: (len(x), x))
         out[key] = ({"b": b, "cc": de_country(members[0][1]), "lat": round(lat, 5), "lon": round(lon, 5), "n": name}, (free, len(pts)))
-    return out, calls
+    return out, calls, missed
 
 
 # ------------------------------------------------------------------ E-Control via the Worker (AT)
@@ -844,11 +856,10 @@ class Pacer:
             return
         r["recent"], r["streak"] = recent, len(recent)
         calm = self._t(r.get("calmSince") or "")
-        need = min(2 * CALM_MIN, CALM_STEP_MIN * max(1, len(recent)))
-        if lvl > 0 and calm and (self.now - calm).total_seconds() >= need * 60:
-            r["every"] = self.levels[lvl - 1]
+        if lvl > 0 and calm and (self.now - calm).total_seconds() >= CALM_BACK_MIN * 60:
+            r["every"] = self.levels[0]
             r["calmSince"] = self._iso(self.now)
-            log(f"{src}: calm for {need} min, speeding up: every {r['every']} min")
+            log(f"{src}: calm for {CALM_BACK_MIN} min, back to every {r['every']} min")
 
     def save(self):
         with open(self.path, "w") as f:
@@ -1161,15 +1172,20 @@ def main():
     pt = pt_sites(opt.get("--pt"), followed)
     readings.update(fr)
     readings.update(pt)
-    de, de_calls = {}, 0
+    de, de_calls, de_missed = {}, 0, None
     oc_due = pacer.due("OCPDB")
     if oc_due:
+        oc_rec = pacer.rec("OCPDB")
         try:
-            de, de_calls = de_sites(brands)
+            de, de_calls, de_missed = de_sites(brands, oc_rec.get("missed") or ())
         except Exception as e:
             log("DE failed:", e)
             SRC["OCPDB"].failed += 1
             SRC["OCPDB"]._bad(e)
+        if de_missed:
+            oc_rec["missed"] = de_missed
+        elif de_missed is not None:
+            oc_rec.pop("missed", None)
         pacer.done("OCPDB", SRC["OCPDB"])
     readings.update(de)
     at, at_calls = {}, 0
@@ -1230,7 +1246,8 @@ def main():
             "NDW": entry("NDW", nl_due, SRC["NDW"], (compare or {}).get("same") if compare else nl_count, (compare or {}).get("compared") if compare else nl_of,
                          mode="check" if compare else nl_mode, box=nl_cursor,
                          rate=round(1 / max(PACE.slowest, 1e-3), 2) if PACE.calls else None),
-            "OCPDB": entry("OCPDB", oc_due, SRC["OCPDB"], sum(1 for i, _ in de.values() if i["cc"] == "DE"), len(brands)),
+            "OCPDB": entry("OCPDB", oc_due, SRC["OCPDB"], sum(1 for i, _ in de.values() if i["cc"] == "DE"), len(brands),
+                           **({"brands": len(brands) - len(de_missed)} if de_missed is not None else {})),
             "E-Control": entry("E-Control", at_due, SRC["E-Control"], len(at)),
             "FR": {"due": 1, "read": len(fr), **({"why": NOTES["FR"]} if "FR" in NOTES else {})},
             "PT": {"due": 1, "read": len(pt), **({"why": NOTES["PT"]} if "PT" in NOTES else {})}}

@@ -160,7 +160,18 @@ def main():
         summary(report + ["Not modified (304)."])
         return
     stream, raw = res
-    pub_t, s, raw_states, rows, hits = snapshot(stream, idx, by_site, by_point)
+    try:
+        pub_t, s, raw_states, rows, hits = snapshot(stream, idx, by_site, by_point)
+    except (D.ET.ParseError, OSError, EOFError) as e:
+        # 5 Dec 2026: on GitHub's runners the 37 MB file sometimes arrives cut off ("no element found",
+        # "unclosed token"): 2 of 8 runs. Download it once more, without the ETag, before giving up.
+        if dyn:
+            raise
+        print(f"Read failed ({e}): the download was likely cut off; trying once more")
+        report.append(f"first download cut off: {e}")
+        res, info = download(None)
+        stream, raw = res
+        pub_t, s, raw_states, rows, hits = snapshot(stream, idx, by_site, by_point)
     secs = round(time.time() - t0, 1)
     nbytes = getattr(raw, "n", None) or (os.path.getsize(dyn) if dyn else None)
     pub_iso = pub_t.strftime("%Y-%m-%dT%H:%M:%SZ")

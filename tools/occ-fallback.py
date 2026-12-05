@@ -528,6 +528,16 @@ def run_file_job(d1, job, runner, now, hours):
     return msg, secs
 
 
+def last_fail(prev, rec):
+    """The last failure of a file job, kept across later successes (Worker 0.29.0's rule in src/files-job.js
+    runFiles(), so the usage page's Timer card keeps "last failed" whichever runner made the file)."""
+    if not rec.get("ok"):
+        return {"at": rec["at"], "msg": rec["msg"]}
+    if prev and not prev.get("ok", True):
+        return {"at": prev.get("at"), "msg": prev.get("msg")}
+    return (prev or {}).get("lastFail") or None
+
+
 def files_step(d1, runner, now, force=None):
     hours = closures_hours()
     job, why = (force, "forced") if force else files_due(d1, runner, now, hours)
@@ -541,7 +551,11 @@ def files_step(d1, runner, now, force=None):
         ok = True
     except Exception as e:
         msg, secs, ok = str(e)[:200], round(time.time() - t0, 1), False
-    d1.batch([(PUT_STATE, [f"files:{job}", json.dumps({"at": iso(now), "runner": runner, "ok": ok, "msg": msg, "secs": secs})]),
+    rec = {"at": iso(now), "runner": runner, "ok": ok, "msg": msg, "secs": secs}
+    fail = last_fail(d1.state(f"files:{job}"), rec)
+    if fail:
+        rec["lastFail"] = fail
+    d1.batch([(PUT_STATE, [f"files:{job}", json.dumps(rec)]),
               (PUT_STATE, ["files:lock", json.dumps({"at": "1970-01-01T00:00:00Z", "runner": runner, "job": job})])])
     log(f"files: {job} {'ok' if ok else 'failed'}: {msg} ({secs} s)")
     return {"job": job, "ok": ok, "msg": msg}

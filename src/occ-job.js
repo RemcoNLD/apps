@@ -317,17 +317,50 @@ async function ndwFileStream(fetchImpl = fetch) {
     lastMod: res.headers.get("Last-Modified"), cacheStatus: res.headers.get("CF-Cache-Status"), age: res.headers.get("Age") };
 }
 
+// NDW features that come in 6-hourly batches (Tesla, cpo_id TSL / ids US-TSL-…; seen 28 Nov – 5 Dec 2026).
+export const ndwBatched = (f) => String(f?.properties?.cpo_id || "").toUpperCase() === "TSL" || /^US-TSL-/i.test(String(f?.id || ""));
+const ndwAvail = (f) => ((f.properties || {}).availabilities || []).map((e) => [e.available, e.total]);
+function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; }
+// When the last Tesla batch came, from the readings already in the tiles: the newest slot of the last two days
+// where any Dutch Tesla site's count changed (start of that slot, UTC ISO). Used once, before the job has seen a batch.
+export function tslBatchFromTiles(tiles, now) {
+  let best = null;
+  for (const sites of Object.values(tiles)) for (const [key, rec] of Object.entries(sites)) {
+    if (!/^nl:US-TSL-/i.test(key)) continue;
+    for (const [day, d] of Object.entries(rec.d || {})) {
+      for (let i = d.length - 1; i > 0; i--) {
+        if (d[i] === "." || d[i - 1] === "." || d[i] === d[i - 1]) continue;
+        const t = slotStart(day, i, "Europe/Amsterdam");
+        if (t != null && t <= now && (best == null || t > best)) best = t;
+        break;
+      }
+    }
+  }
+  return best == null ? null : iso(best);
+}
+// The UTC time of a local day's slot start (the zone's offset at that moment).
+function slotStart(day, i, tz) {
+  const guess = Date.parse(`${day}T00:00:00Z`) + i * SLOT_MIN * 60000;
+  if (!Number.isFinite(guess)) return null;
+  let t = guess;
+  for (let k = 0; k < 2; k++) { const l = localOf(t, tz); const lt = Date.parse(`${l.day}T00:00:00Z`) + (l.h * 60 + l.m) * 60000; t += guess - lt; }
+  return t;
+}
+
 async function nlFromFile(brands, now, src, log) {
   const info = {};
-  let found = {}, feats = 0, newest = "";
+  let found = {}, feats = 0, newest = "", tslSig = 0, tslN = 0;
   try {
     await src.call(async () => {
-      found = {}; feats = 0; newest = "";
+      found = {}; feats = 0; newest = ""; tslSig = 0; tslN = 0;
       const { stream, bytes, lastMod, cacheStatus, age } = await ndwFileStream();
       Object.assign(info, { lastMod: lastMod || undefined, cache: cacheStatus || undefined, cacheAge: age || undefined });
       feats = await eachFeature(stream, (f) => {
         const lu = String((f.properties || {}).last_updated || "");
-        if (lu > newest) newest = lu;
+        // Tesla (cpo TSL): counts come in a batch about every 6 h and last_updated stays old, so it neither counts
+        // for the file's freshness nor tells when the batch came; a signature over all its sites does (0.35.0).
+        if (ndwBatched(f)) { tslSig = (tslSig ^ fnv(`${f.id}|${JSON.stringify(ndwAvail(f))}`)) >>> 0; tslN++; }
+        else if (lu > newest) newest = lu;
         const c = ndwCounts(f);
         if (!c) return;
         const b = brandOfNdw(f, brands);
@@ -345,6 +378,7 @@ async function nlFromFile(brands, now, src, log) {
   }
   info.features = feats;
   info.newest = newest;
+  if (tslN) info.tsl = { sig: tslSig.toString(16), n: tslN };
   const t = parseT(newest);
   const age = t ? (now - t) / 60000 : 1e9;
   info.ageMin = Math.round(age * 10) / 10;
@@ -673,6 +707,14 @@ export async function runOccupancy(env, opts) {
         }
       }
     }
+    // Tesla's batch time (0.35.0): the Worker's /status gives a Dutch Tesla number this age. Written only on a change.
+    let tslPut = null;
+    if (fileInfo?.tsl) {
+      const prevB = await stateGet(db, "ndwbatch:TSL");
+      if (!prevB) tslPut = { sig: fileInfo.tsl.sig, at: tslBatchFromTiles(tiles, now), n: fileInfo.tsl.n, from: "tiles" };
+      else if (prevB.sig !== fileInfo.tsl.sig) tslPut = { sig: fileInfo.tsl.sig, at: iso(now), n: fileInfo.tsl.n, before: prevB.at || null };
+      if (tslPut) log(`NDW Tesla batch: ${tslPut.at} (${tslPut.n} sites${tslPut.from ? ", from the tiles" : ""})`);
+    }
     const nlCount = Object.keys(readings).length;
     pacer.why.NDW = nlMode === "file" ? "not needed: the file had everything" : "boxes: only in the GitHub job";
 
@@ -774,6 +816,7 @@ export async function runOccupancy(env, opts) {
       statePut(db, "nl-sites", nl), statePut(db, "pace", pacer.state), statePut(db, "meta", meta),
       statePut(db, "heartbeat", { runner: "cloudflare", at: stamp, readings: Object.keys(readings).length }),
       statePut(db, "hb:cloudflare", { at: stamp, readings: Object.keys(readings).length }),
+      ...(tslPut ? [statePut(db, "ndwbatch:TSL", tslPut)] : []),
       ...oldDays.filter((d) => folded.has(d) || d < holdLog).map((d) => db.prepare("DELETE FROM occ_log WHERE day = ?").bind(d)),
     ];
     await db.batch(fin);

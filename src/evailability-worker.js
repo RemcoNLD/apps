@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.34.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.35.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -1283,6 +1283,22 @@ function extractCounts(feature, minKw = FAST_KW) {
     ...(ndwBatched(feature) ? { batched: true } : {}),
   };
 }
+// 0.35.0: a batched (Tesla) number is as old as NDW's last batch, which the occupancy job notes in D1
+// (occ_state "ndwbatch:TSL", written when the Tesla sites' counts change; read here once a minute per copy).
+// checkedAt = that time, so the app greys it by its real age; batchAt for the chart. Unknown: checkedAt stays now.
+let tslBatchMemo = { at: 0, v: null };
+async function batchedTimes(env) {
+  const out = { note: "NDW gets these counts about every 6 hours" };
+  if (env?.DB && Date.now() - tslBatchMemo.at > 60000) {
+    try {
+      const body = await env.DB.prepare("SELECT body FROM occ_state WHERE key = ?").bind("ndwbatch:TSL").first("body");
+      tslBatchMemo = { at: Date.now(), v: body ? JSON.parse(body) : null };
+    } catch (_) { tslBatchMemo = { at: Date.now(), v: tslBatchMemo.v }; }
+  }
+  const t = Date.parse(tslBatchMemo.v?.at || "");
+  if (Number.isFinite(t)) { out.batchAt = new Date(t).toISOString(); out.checkedAt = out.batchAt; }
+  return out;
+}
 const ndwBatched = (f) => String(f?.properties?.cpo_id || "").toUpperCase() === "TSL" || /^US-TSL-/i.test(String(f?.id || ""));
 // When things last changed, as far as the source tells: NDW only knows when the site last changed.
 function ndwTimes(counts) {
@@ -2226,7 +2242,7 @@ async function liveStatus(station, env) {
         const counts = extractCounts(features[0], station.minKw);
         status = counts
           ? { ...counts, ...classify(counts), ...ndwTimes(counts), source: "NDW", checkedAt: new Date().toISOString(),
-              ...(counts.batched ? { note: "NDW gets these counts about every 6 hours" } : {}) }
+              ...(counts.batched ? await batchedTimes(env) : {}) }
           : { available: null, total: null, source: "NDW", note: "found, but counts not recognised", checkedAt: new Date().toISOString() };
         // Open Charge Map's pin can be on the wrong side of the road, or two pins can point at one site.
         // So also send the brand's sites nearby (NDW's own positions); the app matches pins to sites,

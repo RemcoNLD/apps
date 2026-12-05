@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.33.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.34.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -1275,9 +1275,15 @@ function extractCounts(feature, minKw = FAST_KW) {
     available: use.reduce((n, e) => n + e.available, 0),
     total: use.reduce((n, e) => n + e.total, 0),
     maxKw: Math.max(...use.map((e) => (e.power_max || 0) / 1000)) || null,
-    lastUpdated: feature.properties?.last_updated || null,
+    // Tesla's sites in NDW (cpo_id TSL, ids US-TSL-…): the counts arrive in a batch about every 6 hours
+    // (00:05, 06:05, 12:05, 18:05 Dutch time, seen in D1 occ_tiles 28 Nov – 5 Dec), while last_updated stays
+    // at an old date (Bunnik 3 Dec 09:27 on 5 Dec). So last_updated says nothing about a change: dropped,
+    // or the app greys the site as "probably not live" and a full site would be guessed offline (0.34.0).
+    lastUpdated: ndwBatched(feature) ? null : feature.properties?.last_updated || null,
+    ...(ndwBatched(feature) ? { batched: true } : {}),
   };
 }
+const ndwBatched = (f) => String(f?.properties?.cpo_id || "").toUpperCase() === "TSL" || /^US-TSL-/i.test(String(f?.id || ""));
 // When things last changed, as far as the source tells: NDW only knows when the site last changed.
 function ndwTimes(counts) {
   const at = counts.lastUpdated || null;
@@ -2219,7 +2225,8 @@ async function liveStatus(station, env) {
           haversineKm(b.geometry.coordinates, [station.lon, station.lat]));
         const counts = extractCounts(features[0], station.minKw);
         status = counts
-          ? { ...counts, ...classify(counts), ...ndwTimes(counts), source: "NDW", checkedAt: new Date().toISOString() }
+          ? { ...counts, ...classify(counts), ...ndwTimes(counts), source: "NDW", checkedAt: new Date().toISOString(),
+              ...(counts.batched ? { note: "NDW gets these counts about every 6 hours" } : {}) }
           : { available: null, total: null, source: "NDW", note: "found, but counts not recognised", checkedAt: new Date().toISOString() };
         // Open Charge Map's pin can be on the wrong side of the road, or two pins can point at one site.
         // So also send the brand's sites nearby (NDW's own positions); the app matches pins to sites,

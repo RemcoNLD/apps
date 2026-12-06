@@ -605,7 +605,26 @@ async function stateGet(db, key) {
 }
 const statePut = (db, key, value) => db.prepare("INSERT INTO occ_state (key, body) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body").bind(key, JSON.stringify(value));
 const tilePut = (db, name, body, at) => db.prepare("INSERT INTO occ_tiles (name, body, at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body, at = excluded.at").bind(name, body, at);
-async function batched(db, stmts, size = 25) { for (let i = 0; i < stmts.length; i += size) await db.batch(stmts.slice(i, i + size)); }
+// 0.38.0: D1 sometimes drops a call mid-way ("ReadableStream received over RPC disconnected prematurely",
+// "Network connection lost", "internal error"; 6 Dec 12:36 UTC it cost a whole run). The writes here are upserts
+// and the reads have no side effects, so a dropped call is simply sent again (up to 2 more times, 1 s then 3 s).
+export const D1_RETRY_MS = [1000, 3000];
+export function d1Transient(e) {
+  const m = String(e?.message || e || "");
+  return /disconnected prematurely|network connection lost|internal error|storage caused object to be reset|object to be reset|reset because its code was updated|D1_ERROR: .*(timed? ?out|overloaded|try again)/i.test(m)
+    && !/SQLITE_(ERROR|CONSTRAINT|TOOBIG)|no such (table|column)|syntax error/i.test(m);
+}
+export async function d1Retry(fn, waits = D1_RETRY_MS, log) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); }
+    catch (e) {
+      if (i >= waits.length || !d1Transient(e)) throw e;
+      if (log) log("D1 call dropped, trying again:", String(e.message || e).slice(0, 120));
+      await new Promise((r) => setTimeout(r, waits[i]));
+    }
+  }
+}
+async function batched(db, stmts, size = 25, log) { for (let i = 0; i < stmts.length; i += size) { const part = stmts.slice(i, i + size); await d1Retry(() => db.batch(part), undefined, log); } }
 
 // First run on D1: the branch "occ" as it was on 28 Nov 2026 19:05 (seed/occ/ in the static assets, with an
 // index.json listing its files), so the stored days carry on. Once imported, a later deploy can drop seed/.
@@ -671,7 +690,7 @@ export async function runOccupancy(env, opts) {
 
     // What's stored so far
     const tiles = {};
-    const { results } = await db.prepare("SELECT name, body FROM occ_tiles").all();
+    const { results } = await d1Retry(() => db.prepare("SELECT name, body FROM occ_tiles").all(), undefined, log);
     for (const r of results || []) {
       try {
         const doc = JSON.parse(r.body);
@@ -774,7 +793,7 @@ export async function runOccupancy(env, opts) {
     const stamp = iso(now);
     const stmts = Object.entries(tiles).map(([name, sites]) => tilePut(db, name, JSON.stringify({ v: 1, at: stamp, slotMin: SLOT_MIN, sites }), stamp));
     for (const name of before) if (!tiles[name]) stmts.push(db.prepare("DELETE FROM occ_tiles WHERE name = ?").bind(name));
-    await batched(db, stmts);
+    await batched(db, stmts, 25, log);
 
     const secs = Math.round((Date.now() - t0) / 100) / 10;
     const entry = (name, due, src, read, of, extra = {}) => {
@@ -813,7 +832,7 @@ export async function runOccupancy(env, opts) {
       fastest: pacer.levels[0] };
     const logDay = localOf(now, LOG_TZ).day;
     const firstLog = addDays(logDay, -(keepDays - 1)), holdLog = addDays(logDay, -HOLD_DAYS);
-    const oldDays = (await db.prepare("SELECT DISTINCT day FROM occ_log WHERE day < ?").bind(firstLog).all()).results?.map((r) => r.day) || [];
+    const oldDays = (await d1Retry(() => db.prepare("SELECT DISTINCT day FROM occ_log WHERE day < ?").bind(firstLog).all(), undefined, log)).results?.map((r) => r.day) || [];
     const fin = [
       db.prepare("INSERT OR REPLACE INTO occ_log (day, t, line) VALUES (?, ?, ?)").bind(logDay, stamp, JSON.stringify(line)),
       statePut(db, "nl-sites", nl), statePut(db, "pace", pacer.state), statePut(db, "meta", meta),
@@ -822,7 +841,7 @@ export async function runOccupancy(env, opts) {
       ...(tslPut ? [statePut(db, "ndwbatch:TSL", tslPut)] : []),
       ...oldDays.filter((d) => folded.has(d) || d < holdLog).map((d) => db.prepare("DELETE FROM occ_log WHERE day = ?").bind(d)),
     ];
-    await db.batch(fin);
+    await d1Retry(() => db.batch(fin), undefined, log);
     log("Done:", JSON.stringify(meta.readings), `${secs} s`);
     return { line, meta, logs };
   } finally {

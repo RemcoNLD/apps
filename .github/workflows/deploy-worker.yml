@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     # 0.20.0: the pages are static assets of the Worker, so a change to them deploys too.
-    paths-ignore: ["tools/**", "README.md", ".github/workflows/occupancy.yml"]
+    paths-ignore: ["tools/**", "README.md", ".github/workflows/occupancy.yml", ".github/workflows/probe-es.yml"]
   workflow_dispatch:
 jobs:
   deploy:

@@ -1046,7 +1046,10 @@ def main():
         sys.exit(3)
     keep_days = int(cfg.get("keepDays") or 8)
     brands = [{"key": b["key"], "live_re": re.compile(b.get("live") or "(?!)", re.I),
-               "evse_re": re.compile(b.get("evse") or "(?!)", re.I)} for b in cfg.get("brands") or []]
+               "evse_re": re.compile(b.get("evse") or "(?!)", re.I),
+               "de": b.get("de", True) is not False} for b in cfg.get("brands") or []]
+    # Worker 0.37.0: a followed brand without German sites (config de: false, e.g. Powerdot) gets no OCPDB turn
+    de_brands = [b for b in brands if b["de"]]
     followed = {b["key"] for b in brands}
     brand_sig = ",".join(sorted(followed))
 
@@ -1187,12 +1190,14 @@ def main():
     readings.update(fr)
     readings.update(pt)
     de, de_calls, de_missed, de_asked, de_got = {}, 0, None, 0, []
-    oc_due = pacer.due("OCPDB")
+    oc_due = bool(de_brands) and pacer.due("OCPDB")
+    if not de_brands:
+        pacer.why["OCPDB"] = "no followed brand has German sites"
     if oc_due:
         oc_rec = pacer.rec("OCPDB")
         read_at = oc_rec.get("readAt") if isinstance(oc_rec.get("readAt"), dict) else {}
         try:
-            de, de_calls, de_missed, de_asked, de_got = de_sites(brands, oc_rec.get("missed") or (), read_at)
+            de, de_calls, de_missed, de_asked, de_got = de_sites(de_brands, oc_rec.get("missed") or (), read_at)
         except Exception as e:
             log("DE failed:", e)
             SRC["OCPDB"].failed += 1
@@ -1204,7 +1209,7 @@ def main():
         stamp_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         for k in de_got:
             read_at[k] = stamp_now
-        oc_rec["readAt"] = {k: v for k, v in read_at.items() if k in followed}
+        oc_rec["readAt"] = {k: v for k, v in read_at.items() if k in {b["key"] for b in de_brands}}
         pacer.done("OCPDB", SRC["OCPDB"])
     readings.update(de)
     at, at_calls = {}, 0
@@ -1265,8 +1270,8 @@ def main():
             "NDW": entry("NDW", nl_due, SRC["NDW"], (compare or {}).get("same") if compare else nl_count, (compare or {}).get("compared") if compare else nl_of,
                          mode="check" if compare else nl_mode, box=nl_cursor,
                          rate=round(1 / max(PACE.slowest, 1e-3), 2) if PACE.calls else None),
-            "OCPDB": entry("OCPDB", oc_due, SRC["OCPDB"], sum(1 for i, _ in de.values() if i["cc"] == "DE"), de_asked or len(brands),
-                           **({"brands": len(de_got), "followed": len(brands)} if de_missed is not None else {})),
+            "OCPDB": entry("OCPDB", oc_due, SRC["OCPDB"], sum(1 for i, _ in de.values() if i["cc"] == "DE"), de_asked or len(de_brands),
+                           **({"brands": len(de_got), "followed": len(de_brands)} if de_missed is not None else {})),
             "E-Control": entry("E-Control", at_due, SRC["E-Control"], len(at)),
             "FR": {"due": 1, "read": len(fr), **({"why": NOTES["FR"]} if "FR" in NOTES else {})},
             "PT": {"due": 1, "read": len(pt), **({"why": NOTES["PT"]} if "PT" in NOTES else {})}}

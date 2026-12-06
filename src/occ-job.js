@@ -647,7 +647,7 @@ async function importSeed(env, log) {
 }
 
 // ---------------------------------------------------------------- the run
-// opts: { brands: [{key, live: RegExp, evse: RegExp}], keepDays, everyMin, atPart: async (part) => answer of
+// opts: { brands: [{key, live: RegExp, evse: RegExp, de?: false}], keepDays, everyMin, atPart: async (part) => answer of
 // /occupancy/at, now? }. Returns {skipped} or {line, meta}.
 export async function runOccupancy(env, opts) {
   const logs = [];
@@ -720,16 +720,19 @@ export async function runOccupancy(env, opts) {
 
     // DE
     let de = {}, deCalls = 0, deMissed = null, deAsked = 0, deGot = [];
-    const ocDue = pacer.due("OCPDB");
+    // 0.37.0: brands without German sites (config de: false, e.g. Powerdot) get no OCPDB turn
+    const deBrands = brands.filter((b) => b.de !== false);
+    const ocDue = deBrands.length > 0 && pacer.due("OCPDB");
+    if (!deBrands.length) pacer.why.OCPDB = "no followed brand has German sites";
     if (ocDue) {
       const ocRec = pacer.rec("OCPDB");
       const readAt = ocRec.readAt && typeof ocRec.readAt === "object" ? ocRec.readAt : {};
       const per = opts.ocpdbPerRun ?? OCPDB_PER_RUN;
-      try { [de, deCalls, deMissed, deAsked, deGot] = await deSites(brands, SRC.OCPDB, log, ocRec.missed || [], readAt, per); }
+      try { [de, deCalls, deMissed, deAsked, deGot] = await deSites(deBrands, SRC.OCPDB, log, ocRec.missed || [], readAt, per); }
       catch (e) { log("DE failed:", e.message); SRC.OCPDB.failed++; SRC.OCPDB.bad(e); }
       if (deMissed?.length) ocRec.missed = deMissed; else if (deMissed) delete ocRec.missed;
       for (const k of deGot) readAt[k] = iso(now);
-      for (const k of Object.keys(readAt)) if (!followed.has(k)) delete readAt[k];
+      for (const k of Object.keys(readAt)) if (!deBrands.some((b) => b.key === k)) delete readAt[k];
       ocRec.readAt = readAt;
       pacer.done("OCPDB", SRC.OCPDB);
     }
@@ -794,8 +797,8 @@ export async function runOccupancy(env, opts) {
       NDW: { due: 0, why: pacer.why.NDW, mode: nlMode || undefined },
       // of = brands asked; brands = how many answered (0.32.0; the page showed "1,729/6", sites over brands);
       // 0.33.0: asked = this run's turn (at most OCPDB_PER_RUN), followed = all brands
-      OCPDB: entry("OCPDB", ocDue, SRC.OCPDB, deRead, deAsked || brands.length,
-        deMissed ? { brands: deGot.length, followed: brands.length } : {}),
+      OCPDB: entry("OCPDB", ocDue, SRC.OCPDB, deRead, deAsked || deBrands.length,
+        deMissed ? { brands: deGot.length, followed: deBrands.length } : {}),
       "E-Control": entry("E-Control", atDue, SRC["E-Control"], Object.keys(at).length),
       FR: { due: 1, read: Object.keys(fr).length, ...(notes.FR ? { why: notes.FR } : {}) },
       PT: { due: 1, read: Object.keys(pt).length, ...(notes.PT ? { why: notes.PT } : {}) } };

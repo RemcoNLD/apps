@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.36.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.37.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -2713,6 +2713,17 @@ function extraPtsAlong(route, env) {
 const DE_INDEX_URL = "https://remconld.github.io/apps/data/de-fast-sites.json"; // tools/build-de-index.py, weekly
 const DE_CELL = 0.02;
 let deIndexState = null;
+// 0.37.0: the brands with at least one site in the Germany index (null when the index can't be read: then every
+// followed brand is asked in Germany as before). A brand like Powerdot (Portugal, France) has none.
+async function occDeBrands() {
+  try {
+    const idx = await deIndex();
+    if (!idx.count) return null;
+    const has = new Set();
+    for (const list of idx.grid.values()) for (const s of list) has.add(s.brand);
+    return has;
+  } catch { return null; }
+}
 async function deIndex() {
   if (deIndexState && Date.now() - deIndexState.at < 24 * 3600 * 1000) return deIndexState.promise;
   const promise = (async () => {
@@ -4236,8 +4247,12 @@ async function route(request, env) {
     // Public on purpose: on/off and brand name patterns only, for the GitHub job (no secrets there).
     const all = url.searchParams.get("all") === "1"; // tools/build-de-index.py (the fallback runner): every brand, whatever is followed
     const keys = all ? BRANDS.map((b) => b.key) : occBrands(env);
+    // 0.37.0: de = false for a followed brand without sites in the Germany index (Powerdot), so the job doesn't
+    // spend an OCPDB turn on it; left out with ?all=1 (the DE index builder asks every brand).
+    const deHas = all ? null : await occDeBrands();
     return json(request, { on: keys.length > 0, keepDays: OCC_KEEP_DAYS, everyMin: occEveryMin(env),
-      brands: keys.map((k) => ({ key: k, live: BRAND[k].live.source, evse: BRAND[k].evse.source })) });
+      brands: keys.map((k) => ({ key: k, live: BRAND[k].live.source, evse: BRAND[k].evse.source,
+        ...(deHas && !deHas.has(k) ? { de: false } : {}) })) });
   }
   if (path === "/occupancy" && request.method === "GET") return handleOccupancy(request, env, url);
   if (path === "/occupancy/at" && request.method === "GET") return handleOccupancyAt(request, env, url);
@@ -5508,11 +5523,13 @@ async function occTick(env, at = Date.now()) {
   const every = occEveryMin(env);
   if (setting(env, "occupancy") && Math.floor(new Date(at).getUTCMinutes() / 5) % (every / 5 | 0 || 1) === 0) {
     const keys = occBrands(env);
+    const deHas = await occDeBrands();
     let liveDone = false;
     liveP.then(() => { liveDone = true; });
     try {
       const r = await runOccupancy(env, {
-        brands: keys.map((k) => ({ key: k, live: new RegExp(BRAND[k].live.source, "i"), evse: new RegExp(BRAND[k].evse.source, "i") })),
+        brands: keys.map((k) => ({ key: k, live: new RegExp(BRAND[k].live.source, "i"), evse: new RegExp(BRAND[k].evse.source, "i"),
+          ...(deHas && !deHas.has(k) ? { de: false } : {}) })),
         keepDays: OCC_KEEP_DAYS, everyMin: every, tick: at, atPart: (part) => occAtPart(env, part),
         liveInfo: () => (liveDone ? liveInfo : { busy: "the live job was still running when this run wrote its log" }),
         live: async () => {

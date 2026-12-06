@@ -123,6 +123,27 @@ refuse = new Set();
 r = await run(60, null);
 check("turns: after the pause the missed brands are asked, 3 of them", r.order.join(",") === "tesla,ionity,fastned" && r.line.brands === 3 && r.pace.missed === undefined, r.order.join(","));
 
+// 8. Worker 0.37.0: a followed brand without German sites (config de: false, Powerdot) gets no OCPDB turn.
+{
+  env = { DB: fakeD1() };
+  const withPd = [...brands, { key: "powerdot", live: /power ?dot/i, evse: /^$/, de: false }];
+  const asked = [];
+  for (const m of [0, 10, 20]) {
+    order = [];
+    const now = T + m * 60000;
+    const r8 = await runOccupancy(env, { brands: withPd, now, tick: now, fold: false });
+    asked.push([...order]);
+    if (m === 0) check("de: false: the line counts 5 German brands, not 6", r8.line?.OCPDB?.followed === 5 && r8.line?.OCPDB?.of === 3, JSON.stringify(r8.line?.OCPDB));
+  }
+  check("de: false: Powerdot is never asked in Germany, the 5 others still in turns", asked.every((o) => o.length === 3 && !o.includes(undefined)) &&
+    asked.flat().length === 9, JSON.stringify(asked));
+  env = { DB: fakeD1() };
+  order = [];
+  const r9 = await runOccupancy(env, { brands: [{ key: "powerdot", live: /power ?dot/i, evse: /^$/, de: false }], now: T, tick: T, fold: false });
+  check("only brands without German sites: no OCPDB call, the line says why", order.length === 0 && r9.line?.OCPDB?.due === 0 &&
+    /no followed brand has German sites/.test(r9.line?.OCPDB?.why || ""), JSON.stringify(r9.line?.OCPDB));
+}
+
 // 6. The usage page's run line (Playwright), when available.
 globalThis.setTimeout = realSetTimeout;
 let chromium = null;

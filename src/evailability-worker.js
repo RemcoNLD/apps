@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.35.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.36.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -4931,7 +4931,10 @@ const ALERT_TZ = "Europe/Amsterdam";
 const ALERT_DEFAULTS = {
   general: { remindMin: 30, resolveChecks: 2, reopenMin: 30, quietOn: true, quietFrom: 23, quietTo: 7 },
   limit: { on: true, forecast: true, horizonH: 3, pct: 80, resolvedPush: true },
-  service: { on: true, fails: 1, failsMin: 5, noSuccess: false, rate: 90, rateMin: 15, minCalls: 10, slowMs: 0, slowMin: 15, resolvedPush: true },
+  // Service: only when drivers would notice (0.36.0, Remco 6 Dec). The app asks a failed status again (1.5 s, then the
+  // next round) and keeps the last value meanwhile, so a few failures among many calls cost nothing visible. So no
+  // trigger on single failures by default; worked below 80% over 15 min with at least 20 calls (one driver's 15 min).
+  service: { on: true, fails: 0, failsMin: 5, noSuccess: false, rate: 80, rateMin: 15, minCalls: 20, slowMs: 0, slowMin: 15, resolvedPush: true },
   job: { on: true, resolvedPush: true },
 };
 // [min, max, step] for numbers; "bool" for switches.

@@ -23,6 +23,7 @@ BRANDS = {"tesla": re.compile(r"tesla", re.I), "ionity": re.compile(r"ionity", r
           "fastned": re.compile(r"fastned", re.I), "powerdot": re.compile(r"power ?dot", re.I)}
 STATIC = "/datex2/v3/miterd/EnergyInfrastructureTablePublication/electrolineras.xml"
 GUESSES = [
+    "/datex2/", "/datex2/v3/", "/datex2/v3/miterd/EnergyInfrastructureTablePublication/",
     "/datex2/v3/miterd/EnergyInfrastructureStatusPublication/electrolineras.xml",
     "/datex2/v3/miterd/EnergyInfrastructureStatusPublication/estado.xml",
     "/datex2/v3/miterd/EnergyInfrastructureStatusPublication/",
@@ -100,6 +101,12 @@ def scan(url):
     if head == b"\x1f\x8b":
         stream = gzip.GzipFile(fileobj=stream)
     ctype = (rep["headers"].get("Content-Type") or "").lower()
+    if "html" in ctype:  # a folder listing: keep its links
+        body = stream.read(200000).decode("utf-8", "replace")
+        rep["links"] = sorted(set(re.findall(r'href="([^"#?]+)"', body)))[:200]
+        rep["sample"] = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[:1500]
+        rep["bytes"] = raw.n
+        return rep
     if "xml" not in ctype and not url.endswith(".xml") and head not in (b"<?", b"\x1f\x8b") and not head.startswith(b"<"):
         body = stream.read(4000)
         rep["sample"] = body[:1500].decode("utf-8", "replace")
@@ -151,7 +158,15 @@ def main():
         u = NAP + g
         if u not in urls:
             urls.append(u)
-    report["scans"] = [scan(u) for u in urls[:12]]
+    report["scans"] = [scan(u) for u in urls[:14]]
+    more = []
+    for sc in report["scans"]:
+        for l in sc.get("links") or []:
+            u = urllib.parse.urljoin(sc["url"], l)
+            if u.startswith(NAP + "/datex2/") and u not in urls and u not in more and u.rstrip("/") != sc["url"].rstrip("/"):
+                more.append(u)
+    report["followed"] = more[:30]
+    report["scans"] += [scan(u) for u in more[:30]]
     dyn = [s for s in report["scans"] if s.get("statusValues") or any("Status" in t for t in (s.get("publicationTypes") or {}))]
     if dyn:
         time.sleep(70)

@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.38.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.39.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -1019,7 +1019,9 @@ async function brandOperators(env) {
   if (env.USAGE) {
     try { ref = JSON.parse((await kvGet(env, "ocm-ref-v2")) || "null"); } catch { ref = null; }
   }
-  if (!ref) {
+  // 0.39.0: a copy without the country list (older shape, or an empty answer) is fetched again: without it
+  // every Open Charge Map site came without a country (6 Dec: no flags at Hazeldonk, Antwerp Supercharger).
+  if (!ref || !ref.countries || !Object.keys(ref.countries).length) {
     const data = await fetchJson(`${OCM_BASE}/referencedata/?output=json&key=${env.OCM_API_KEY}`, {}, "Open Charge Map");
     ref = {
       ops: (data.Operators || []).map((o) => [o.ID, o.Title || ""]),
@@ -2490,7 +2492,8 @@ async function handlePlan(request, env) {
       brand: p._brand || "ionity",
       name: a.Title || brandOf(p._brand).name,
       address: [a.AddressLine1, a.Town].filter(Boolean).join(", "),
-      country: a.Country?.ISOCode || null,
+      // 0.39.0: a site without a country (Open Charge Map, or a day-old cached box) gets the route's country there.
+      country: a.Country?.ISOCode || isoAt(route, proj.index) || null,
       lat: a.Latitude,
       lon: a.Longitude,
       maxKw: maxKw || null,

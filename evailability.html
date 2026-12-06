@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.61.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.62.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -3600,7 +3600,8 @@ async function refreshDebugInfo(force = false) {
   try { latestApp = (await (await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" })).text()).match(/name="app-version" content="([^"]+)"/)?.[1] || null; } catch (_) { latestApp = null; }
   renderDebug();
 }
-const MAP_TRIES = 4, MAP_RETRY_MS = [20000, 60000, 120000]; // map lookup per route (0.58)
+const MAP_TRIES = 6, MAP_RETRY_MS = [20000, 60000, 120000, 120000, 120000]; // map lookup per route (0.58; 0.62: 6 tries, finished chunks kept)
+const mapChunks = new WeakMap(); // route -> Map(chunk start km -> its samples, landmarks, exits)
 function renderDebug() {
   const el = $("debugLine");
   if (!el) return;
@@ -3731,9 +3732,22 @@ async function matchRoads(route, run) {
   const marks = new Map(); // landmarks for the location line: id -> [lon, lat, kind, name]
   const exits = new Map(); // exits on your side of the motorway: id -> [km, ref, name]
   let anyMatched = 0, n = 0;
+  // 0.62: chunks that worked are kept for this route, so a retry only asks for the rest. Until 0.61 one failed
+  // chunk of a long route threw away all of them and the next try started over; on the 2,014 km route to
+  // Porto (6 Dec) all 4 tries failed (debug Rx) and the routing service's "A27" ran on to the Belgian border.
+  let done = mapChunks.get(route);
+  if (!done) mapChunks.set(route, (done = new Map()));
   try {
     for (let c0 = 0; c0 < total; c0 += CHUNK) {
       const c1 = Math.min(total, c0 + CHUNK);
+      const kept = done.get(c0);
+      if (kept) {
+        samples.push(...kept.samples); n += kept.n; anyMatched += kept.matched;
+        for (const [id, v] of kept.marks) marks.set(id, v);
+        for (const [id, v] of kept.exits) exits.set(id, v);
+        continue;
+      }
+      const s0 = samples.length, n0 = n, m0 = anyMatched, mk0 = new Set(marks.keys()), ex0 = new Set(exits.keys());
       // Small boxes (every 4 km of route, 60 m margin) around this stretch: numbered roads only.
       const idx = [];
       for (let i = 0; i < coords.length; i++) if (km[i] >= c0 - 0.5 && km[i] <= c1 + 0.5) idx.push(i);
@@ -3747,7 +3761,14 @@ async function matchRoads(route, run) {
         boxes.push(`${(Math.min(...lats) - m).toFixed(5)},${(Math.min(...lons) - m).toFixed(5)},${(Math.max(...lats) + m).toFixed(5)},${(Math.max(...lons) + m).toFixed(5)}`);
       }
       const hw = `[highway~"^(${Object.keys(MAP_CLASSES).join("|")})$"][ref]`;
-      const data = await overpass(`[out:json][timeout:20];(${boxes.map((b) => `way${hw}(${b});`).join("")});out tags geom;`);
+      const rq = `[out:json][timeout:20];(${boxes.map((b) => `way${hw}(${b});`).join("")});out tags geom;`;
+      let data;
+      try { data = await overpass(rq); }
+      catch (e) { // 0.62: one more go for this chunk after 3 s before the whole lookup counts as failed
+        if (run !== mapRun || state.route !== route) return;
+        await new Promise((ok) => setTimeout(ok, 3000));
+        data = await overpass(rq);
+      }
       if (run !== mapRun || state.route !== route) return; // a newer route
       await landmarksAlong(boxes, c0, c1, marks, exits);
       if (run !== mapRun || state.route !== route) return;
@@ -3787,6 +3808,8 @@ async function matchRoads(route, run) {
         if (best) anyMatched++;
         samples.push({ k, ref: best ? normRef(best.tags.ref) : null, intRef: best ? normRef(best.tags.int_ref) : null });
       }
+      done.set(c0, { samples: samples.slice(s0), n: n - n0, matched: anyMatched - m0,
+        marks: [...marks].filter(([id]) => !mk0.has(id)), exits: [...exits].filter(([id]) => !ex0.has(id)) });
     }
   } catch (e) {
     // Try again (meanwhile the routing service's list stays, so no exit numbers). 0.58: after 20 s, 1 min, 2 min
@@ -8171,6 +8194,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.62", date: "2026-12-06", title: { en: "Road numbers and flags on long routes", nl: "Wegnummers en vlaggen op lange routes", pt: "Números das estradas e bandeiras em rotas longas" },
+    items: { en: ["On a long route the road numbers are checked against the map more reliably, so a road no longer keeps the wrong number up to the border (A16 after Breda, not A27).", "Chargers near a border show their country flag again."],
+      nl: ["Op een lange route worden de wegnummers betrouwbaarder met de kaart gecontroleerd, zodat een weg niet meer tot aan de grens het verkeerde nummer houdt (A16 na Breda, niet A27).", "Laders bij een grens tonen weer hun landvlag."],
+      pt: ["Numa rota longa os números das estradas são verificados no mapa de forma mais fiável, por isso uma estrada já não fica com o número errado até à fronteira (A16 depois de Breda, não A27).", "Os carregadores perto de uma fronteira voltam a mostrar a bandeira do país."] } },
   { v: "0.61", date: "2026-12-06", title: { en: "Which brand the day chart shows", nl: "Welk merk de daggrafiek toont", pt: "Que marca o gráfico do dia mostra" },
     items: { en: ["On a row with several brands, the brand whose day chart is open is now clear: its button is filled, its logo sits next to the chart title, and its ring in the row gets a bar underneath."],
       nl: ["Op een rij met meerdere merken zie je nu duidelijk van welk merk de daggrafiek open is: de knop is gevuld, het logo staat naast de titel van de grafiek, en de ring in de rij krijgt een streepje eronder."],

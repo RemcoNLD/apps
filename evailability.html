@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.60.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.61.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -995,8 +995,15 @@
   .occ { display: block; }
   .occ .occ-tabs { display: flex; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
   .occ .occ-tabs button { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: .85rem; font-weight: 700; padding: 4px 10px 4px 5px; border-radius: 999px; border: 1.5px solid var(--muted); background: transparent; color: var(--muted); cursor: pointer; }
-  .occ .occ-tabs button.on { border-color: var(--line); color: var(--line); }
+  /* 0.61: the brand whose chart shows is a filled chip, the others faded (Remco 6 Dec: which brand is this?) */
+  .occ .occ-tabs button:not(.on) { opacity: .6; }
+  .occ .occ-tabs button.on { border-color: var(--line); background: var(--line); color: var(--asphalt-raised); }
   .occ .occ-tabs .logo { width: 18px; height: 18px; }
+  .occ .occ-tabs button.on .logo { box-shadow: 0 0 0 1.5px var(--asphalt-raised); }
+  .occ .occ-head .occ-t { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .occ .occ-head .occ-t .logo { width: 18px; height: 18px; flex-shrink: 0; }
+  /* ...and its ring in the row above gets a bar under it */
+  .avail.multi .ml.occ-sel::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -9px; height: 3px; border-radius: 2px; background: var(--line); }
   .occ .occ-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 4px; }
   .occ .occ-head b { font-size: .95rem; }
   .occ .occ-head .muted { font-size: .8rem; white-space: nowrap; flex-shrink: 0; color: var(--muted); }
@@ -6386,8 +6393,9 @@ function occBatchFull(today, nowSlot, yday, slotMin, toHm = occHm) {
   const y = occRun(yday, yday.length);
   return y ? { text: `Last full yesterday at the update of ${hm(y.from)}.` } : null;
 }
-function occHtml(m, entry, etaMin) {
-  const head = (note) => `<div class="occ-head"><span><b>Free chargers through the day</b></span>${note ? `<span class="muted">${note}</span>` : ""}</div>`;
+function occHtml(m, entry, etaMin, withLogo) {
+  // 0.61: on a row with several brands the head carries the shown brand's logo, like its chip and ring.
+  const head = (note) => `<div class="occ-head"><span class="occ-t">${withLogo ? logoHtml(brandKey(m)) : ""}<b>Free chargers through the day</b></span>${note ? `<span class="muted">${note}</span>` : ""}</div>`;
   const d = entry?.data;
   if (!d) return entry?.ok === false ? head("") + `<span class="occ-note">Not available right now.</span>` : head("") + `<span class="occ-note">Loading…</span>`;
   if (!d.ok) return head("") + `<span class="occ-note">${d.reason === "no data" ? "No readings for this site yet." : "Not available right now."}</span>`;
@@ -6455,11 +6463,11 @@ function occPanelRow(site, key) {
   const m = list.find((x) => brandKey(x) === occOpen.brand) || list[0];
   const entry = ensureOcc(m);
   const tabs = list.length > 1 ? `<div class="occ-tabs">${list.map((x) =>
-    `<button type="button" data-occ-b="${esc(brandKey(x))}" class="${x === m ? "on" : ""}">${logoHtml(brandKey(x))}${esc((BRAND[brandKey(x)] || {}).name || "")}</button>`).join("")}</div>` : "";
+    `<button type="button" data-occ-b="${esc(brandKey(x))}" class="${x === m ? "on" : ""}" aria-pressed="${x === m}">${logoHtml(brandKey(x))}${esc((BRAND[brandKey(x)] || {}).name || "")}</button>`).join("")}</div>` : "";
   const old = entry && entry.ok === false && entry.data;
   // Slides in only when just opened: later redraws replace the element and mustn't flash it again.
   const fresh = occFresh; occFresh = false;
-  return `<div class="row occp" data-occ="${esc(key)}"><span aria-hidden="true"></span><div class="occ${old ? " old" : ""}${fresh ? " fresh" : ""}">${tabs}${occHtml(m, entry, wayTo(m).min)}</div></div>`;
+  return `<div class="row occp" data-occ="${esc(key)}"><span aria-hidden="true"></span><div class="occ${old ? " old" : ""}${fresh ? " fresh" : ""}">${tabs}${occHtml(m, entry, wayTo(m).min, list.length > 1)}</div></div>`;
 }
 // How likely you can charge on arrival: since when it's full, or when it was last full.
 // "since" times come from the operator's data where it has them, otherwise from what this app saw.
@@ -7787,8 +7795,11 @@ function stationRow(site, change, after) {
     if (manyBrands) nameLogo = `<span class="logo spacer" aria-hidden="true"></span>`; // names line up with the rows that have a logo
     const shown = members.slice(0, 3);
     const more = members.length - shown.length;
+    // 0.61: while this row's chart is open, the ring of the brand it shows is marked (same pick as occPanelRow()).
+    let sel = null;
+    if (occOpen && occOpen.k === members.map((m) => m.id).join(" ")) { const cl = occMembers(members); sel = cl.find((x) => brandKey(x) === occOpen.brand) || cl[0]; }
     avail = `<div class="avail multi${shown.length >= 3 ? " n3" : ""}">${shown.map((m, i) =>
-      `<span class="ml ${infos[i].cls}">${availRing(infos[i], flashCls(m))}${logoHtml(brandKey(m))}</span>`).join("")}${
+      `<span class="ml ${infos[i].cls}${m === sel ? " occ-sel" : ""}">${availRing(infos[i], flashCls(m))}${logoHtml(brandKey(m))}</span>`).join("")}${
       more ? `<span class="more">+${more} more</span>` : ""}</div>`;
   }
   const title = members.length > 1 ? `${members.map((m) => (BRAND[brandKey(m)] || {}).name).join(", ")}. Tap to update` : "Tap to update this charger";
@@ -8160,6 +8171,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.61", date: "2026-12-06", title: { en: "Which brand the day chart shows", nl: "Welk merk de daggrafiek toont", pt: "Que marca o gráfico do dia mostra" },
+    items: { en: ["On a row with several brands, the brand whose day chart is open is now clear: its button is filled, its logo sits next to the chart title, and its ring in the row gets a bar underneath."],
+      nl: ["Op een rij met meerdere merken zie je nu duidelijk van welk merk de daggrafiek open is: de knop is gevuld, het logo staat naast de titel van de grafiek, en de ring in de rij krijgt een streepje eronder."],
+      pt: ["Numa linha com várias marcas, a marca cujo gráfico do dia está aberto fica agora clara: o botão fica preenchido, o logótipo aparece ao lado do título do gráfico e o anel na linha ganha um traço por baixo."] } },
   { v: "0.59", date: "2026-12-05", title: { en: "How current Tesla is in the Netherlands", nl: "Hoe actueel Tesla in Nederland is", pt: "Quão atual é a Tesla nos Países Baixos" },
     items: { en: ["Dutch Tesla Superchargers no longer show the grey ? (“probably not live”). Their numbers reach the open data only about every 6 hours, so the ring now greys by the real age of the last update, and the day chart says when that update came. A full spell there is shown as “full at the update of …”, without a made-up duration."],
       nl: ["Nederlandse Tesla Superchargers tonen niet meer het grijze ? (“waarschijnlijk niet live”). Hun aantallen komen maar ongeveer elke 6 uur in de open data, dus de ring wordt nu grijs naar de echte ouderdom van de laatste update, en de daggrafiek zegt wanneer die update kwam. Vol staat daar als “vol bij de update van …”, zonder verzonnen duur."],

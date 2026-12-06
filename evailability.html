@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.59.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.60.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -5631,8 +5631,9 @@ async function refreshStatus(force = true) {
   fetchPlaces(); // rows on screen and the next few above them
   matchBelgium();
   beAuto();
-  // Paid: also the next chargers ahead, not only those on screen.
-  const pool = state.paid ? [...new Set([...inView, ...upcomingShown().slice(0, PAID_AHEAD)])] : inView;
+  // Paid: also the next chargers ahead, not only those on screen; only those the list would show (0.60: with
+  // Easy to reach on, hidden ones aren't asked; switching it off asks them through refreshWhenSettled()).
+  const pool = state.paid ? [...new Set([...inView, ...visibleAhead().slice(0, PAID_AHEAD)])] : inView;
   const todo = pool.filter((s) => viaStatus(s) && !busy(s) && (force || !s.statusAt || now - Math.max(s.statusAt, s.askedAt || 0) > FRESH_MS));
   if (!todo.length) return;
   for (const s of todo) s.loadingAt = now;

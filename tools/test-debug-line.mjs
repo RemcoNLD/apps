@@ -19,10 +19,11 @@ const r = await page.evaluate(() => {
   renderDebug();
   const el = document.getElementById("debugLine"), id = el.querySelector(".dl-id"), main = el.querySelector(".dl-main");
   const box = el.getBoundingClientRect(), ib = id.getBoundingClientRect();
-  return { text: el.textContent, id: id.textContent, idW: ib.width, idScroll: id.scrollWidth, idRight: ib.right, lineRight: box.right, mainCut: main.scrollWidth > main.clientWidth };
+  return { app: APP_VERSION, text: el.textContent, id: id.textContent, idW: ib.width, idScroll: id.scrollWidth, idRight: ib.right, lineRight: box.right, mainCut: main.scrollWidth > main.clientWidth };
 });
 check("no spaces in the line", !/\s/.test(r.text), r.text);
-check("starts A62.1✓W39.0$@", /^A62\.1✓W39\.0\$@\d{4}\.c084Rx12:A27P\d{4}V/.test(r.text), r.text);
+const av = r.app.replace(/^0\./, ""); // the app's own version without "0." (0.63: no longer fixed at 62.1)
+check(`starts A${av}✓W39.0$@`, new RegExp(`^A${av.replace(/\./g, "\\.")}✓W39\\.0\\$@\\d{4}\\.c084Rx12:A27P\\d{4}V`).test(r.text), r.text);
 check("route id whole and inside the line", r.id === "#pszat8" && r.idScroll <= Math.ceil(r.idW) && r.idRight <= r.lineRight + 0.5, JSON.stringify(r));
 check("no page errors", !errs.length, errs.join("; "));
 if (process.argv[2]) await page.locator("#debugLine").screenshot({ path: process.argv[2] });

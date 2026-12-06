@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.62.1"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.63.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -5541,6 +5541,21 @@ function reconcileLive() {
     const real = state.stations.find((y) => y !== x && brandKey(y) === brandKey(x) && y.status?.liveId && distKm(x, y) <= GHOST_KM);
     if (real) { x.liveDup = true; x.ghostOf = real.id; }
   }
+  // 0.63: a pin the live source matched to another operator's site (Belgium: no site of its own brand
+  // there, so "any fast site on the same spot") while that operator's own pin, shown on the route, has
+  // the very same site: one site with the same stalls, not two brands (Allego and Shell Recharge at
+  // Parking Carrefour Burcht, both BE*TNM*…; Remco, 6 Dec). The other operator's pin keeps it; this one
+  // is hidden like a duplicate, and its own name is passed on so the row keeps its name.
+  for (const x of state.stations) {
+    if (x.sameSiteAs) { x.liveDup = false; delete x.sameSiteAs; }
+    const id = x.status?.otherOperator && x.status.liveId;
+    if (!id || x.liveDup) continue;
+    const owner = state.stations.find((y) => y !== x && brandKey(y) !== brandKey(x) && !y.liveDup && !y.status?.otherOperator
+      && y.status?.liveId === id && !state.hidden.has(brandKey(y)) && powerOk(y) && distKm(x, y) <= MATCH_KM);
+    if (!owner) continue;
+    x.liveDup = true; x.sameSiteAs = owner.id;
+    if (nameCandidates(x).ownOk) owner.dupName = { name: shortName(x.name), brand: brandKey(x) };
+  }
   if (moved) state.stations.sort((a, b) => a.alongKm - b.alongKm);
 }
 const GHOST_KM = 4;
@@ -7171,6 +7186,8 @@ function nameCandidates(s) {
   const fromLive = s.liveName && s.name === s.liveName;
   const ownOk = !brandOnly && !fromLive && !GENERIC_NAME.test(own);
   if (ownOk) add("charger’s own name", own);
+  // 0.63: the own name of another brand's pin hidden as the same live site (reconcileLive()).
+  if (s.dupName?.name && state.stations.some((x) => x.sameSiteAs === s.id)) add(`own name of the ${(BRAND[s.dupName.brand] || {}).name || s.dupName.brand} pin on the same site`, s.dupName.name);
   const parts = String(s.address || "").split(",").map((x) => x.trim()).filter(Boolean);
   const area = [s.liveName, ...parts].find((x) => x && AREA_WORDS.test(x));
   if (area) add("service area in the charger’s address", area.replace(AREA_WORDS, "").replace(/^[\s:–-]+/, "").trim() || area);
@@ -7301,7 +7318,7 @@ const NAME_RANK = {
 };
 const WEAK_OWN_NAME = new Set(["shell"]);
 function nameRank(s, src = s._nameFrom) {
-  const r = NAME_RANK[src] ?? 7;
+  const r = NAME_RANK[src] ?? (/^own name of the .* pin on the same site$/.test(src || "") ? 0.5 : 7); // 0.63
   return r === 0 && WEAK_OWN_NAME.has(brandKey(s)) ? 2.5 : r;
 }
 const labelWhy = new Map(); // row (member ids) → { kept, best } for the press-and-hold sheet
@@ -8199,6 +8216,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.63", date: "2026-12-06", title: { en: "One brand per Belgian site", nl: "Eén merk per Belgische locatie", pt: "Uma marca por local na Bélgica" },
+    items: { en: ["A Belgian charger that Open Charge Map lists under an old brand no longer shows up as a second brand with the same chargers, when the real operator’s charger is already on the row (Parking Carrefour Burcht: Shell Recharge only, not Allego as well)."],
+      nl: ["Een Belgische lader die in Open Charge Map onder een oud merk staat, verschijnt niet meer als tweede merk met dezelfde laadpunten als de lader van de echte exploitant al in de rij staat (Parking Carrefour Burcht: alleen Shell Recharge, niet ook Allego)."],
+      pt: ["Um carregador belga que o Open Charge Map lista sob uma marca antiga já não aparece como segunda marca com os mesmos pontos de carregamento, quando o carregador do operador real já está na linha (Parking Carrefour Burcht: só Shell Recharge, não também Allego)."] } },
   { v: "0.62", date: "2026-12-06", title: { en: "Road numbers and flags on long routes", nl: "Wegnummers en vlaggen op lange routes", pt: "Números das estradas e bandeiras em rotas longas" },
     items: { en: ["On a long route the road numbers are checked against the map more reliably, so a road no longer keeps the wrong number up to the border (A16 after Breda, not A27).", "Chargers near a border show their country flag again."],
       nl: ["Op een lange route worden de wegnummers betrouwbaarder met de kaart gecontroleerd, zodat een weg niet meer tot aan de grens het verkeerde nummer houdt (A16 na Breda, niet A27).", "Laders bij een grens tonen weer hun landvlag."],

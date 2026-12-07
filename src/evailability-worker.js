@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.39.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.40.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -1282,24 +1282,42 @@ function extractCounts(feature, minKw = FAST_KW) {
     // at an old date (Bunnik 3 Dec 09:27 on 5 Dec). So last_updated says nothing about a change: dropped,
     // or the app greys the site as "probably not live" and a full site would be guessed offline (0.34.0).
     lastUpdated: ndwBatched(feature) ? null : feature.properties?.last_updated || null,
-    ...(ndwBatched(feature) ? { batched: true } : {}),
+    ...(ndwBatched(feature) ? { batched: true, ndwUpdated: feature.properties?.last_updated || null } : {}),
   };
 }
 // 0.35.0: a batched (Tesla) number is as old as NDW's last batch, which the occupancy job notes in D1
 // (occ_state "ndwbatch:TSL", written when the Tesla sites' counts change; read here once a minute per copy).
 // checkedAt = that time, so the app greys it by its real age; batchAt for the chart. Unknown: checkedAt stays now.
 let tslBatchMemo = { at: 0, v: null };
-async function batchedTimes(env) {
-  const out = { note: "NDW gets these counts about every 6 hours" };
+async function tslBatchRow(env) {
   if (env?.DB && Date.now() - tslBatchMemo.at > 60000) {
     try {
       const body = await env.DB.prepare("SELECT body FROM occ_state WHERE key = ?").bind("ndwbatch:TSL").first("body");
       tslBatchMemo = { at: Date.now(), v: body ? JSON.parse(body) : null };
     } catch (_) { tslBatchMemo = { at: Date.now(), v: tslBatchMemo.v }; }
   }
-  const t = Date.parse(tslBatchMemo.v?.at || "");
+  return tslBatchMemo.v;
+}
+async function batchedTimes(env) {
+  const out = { note: "NDW gets these counts about every 6 hours" };
+  const t = Date.parse((await tslBatchRow(env))?.at || "");
   if (Number.isFinite(t)) { out.batchAt = new Date(t).toISOString(); out.checkedAt = out.batchAt; }
   return out;
+}
+// 0.40.0: NDW (7 Dec 2026) is moving Tesla from a 6-hourly pull to a push. Once the occupancy job sees the Tesla
+// counts change many times an hour (row mode "live", occ-job tslMode()), a Tesla site is handled like any NDW site:
+// not batched, no note, checkedAt now. Its last_updated counts only when it's recent (≤ TSL_FRESH_H): it was
+// stuck at an old date under the pull (NDW asked Tesla about it), and an old date would grey the site with "?".
+const TSL_FRESH_H = 6;
+async function tslLive(env) { return (await tslBatchRow(env))?.mode === "live"; }
+function unbatch(c, live) {
+  if (!c) return c;
+  const { ndwUpdated, ...rest } = c;
+  if (!c.batched || !live) return rest;
+  const t = Date.parse(ndwUpdated || "");
+  const fresh = Number.isFinite(t) && Date.now() - t <= TSL_FRESH_H * 3600000;
+  const { batched, ...plain } = rest;
+  return { ...plain, lastUpdated: fresh ? ndwUpdated : null };
 }
 const ndwBatched = (f) => String(f?.properties?.cpo_id || "").toUpperCase() === "TSL" || /^US-TSL-/i.test(String(f?.id || ""));
 // When things last changed, as far as the source tells: NDW only knows when the site last changed.
@@ -2241,7 +2259,8 @@ async function liveStatus(station, env) {
         features.sort((a, b) =>
           haversineKm(a.geometry.coordinates, [station.lon, station.lat]) -
           haversineKm(b.geometry.coordinates, [station.lon, station.lat]));
-        const counts = extractCounts(features[0], station.minKw);
+        const tslOn = features.some(ndwBatched) ? await tslLive(env) : false;
+        const counts = unbatch(extractCounts(features[0], station.minKw), tslOn);
         status = counts
           ? { ...counts, ...classify(counts), ...ndwTimes(counts), source: "NDW", checkedAt: new Date().toISOString(),
               ...(counts.batched ? await batchedTimes(env) : {}) }
@@ -2256,7 +2275,7 @@ async function liveStatus(station, env) {
           .filter((f) => haversineKm(f.geometry.coordinates, here) <= 1.2)
           .slice(0, 4)
           .map((f) => {
-            const c = extractCounts(f, station.minKw);
+            const c = unbatch(extractCounts(f, station.minKw), tslOn);
             const pr = f.properties || {};
             return c ? {
               id: String(f.id ?? ""), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1],

@@ -3,6 +3,7 @@
 //   Tesla sites' counts change; written only on a change; Tesla's old last_updated doesn't make the file "stale";
 // - the Worker's /status gives a Dutch Tesla number checkedAt = that batch time (batchAt);
 // - the app's day chart says when the last update came and drops the made-up full duration.
+// Worker 0.40.0 (7 Dec): NDW moves Tesla to a push; the job's row says live/batch, live Tesla is handled like other NDW.
 // Run: node tools/test-ndw-batch.mjs  (no network; the chart part needs Playwright + Chromium as in test-turns.mjs)
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
@@ -33,7 +34,7 @@ let teslaFree = 18, fileAt = "";
 const feat = (id, cpo, op, lat, free, total, lu) => ({ type: "Feature", id, geometry: { type: "Point", coordinates: [5.2, lat] },
   properties: { cpo_id: cpo, operator_name: op, address: id, last_updated: lu,
     availabilities: [{ available: free, total, connector_type: "IEC_62196_T2_COMBO", power_max: 250000, power_type: "DC" }] } });
-globalThis.fetch = async (url) => {
+const jobFetch = async (url) => {
   const u = new URL(String(url));
   if (u.hostname.includes("ndw")) {
     const body = { type: "FeatureCollection", features: [
@@ -44,6 +45,7 @@ globalThis.fetch = async (url) => {
   }
   return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
 };
+globalThis.fetch = jobFetch;
 const env = { DB: fakeD1() };
 for (const sql of occ.OCC_SCHEMA) env.DB.db.exec(sql);
 // Seeded tiles (the readings before this build): Bunnik changed at slot 73 today (06:05 Dutch time = 05:05 UTC).
@@ -56,6 +58,7 @@ const batchRow = () => { const r = env.DB.db.prepare("SELECT body FROM occ_state
 async function run(iso) {
   const now = Date.parse(iso);
   fileAt = new Date(now - 60000).toISOString();
+  globalThis.fetch = jobFetch;
   return occ.runOccupancy(env, { brands, now, tick: now, fold: false });
 }
 check("tslBatchFromTiles: the slot where Bunnik changed (06:05 Dutch = 05:05 UTC)", occ.tslBatchFromTiles({ x: tile.sites }, Date.parse("2026-12-05T07:20:00Z")) === "2026-12-05T05:05:00Z",
@@ -74,7 +77,7 @@ b = batchRow();
 check("run 3, Tesla counts changed: batch = this run", b && b.at === "2026-12-05T11:10:00Z" && b.before === "2026-12-05T05:05:00Z" && b.sig !== sig1, JSON.stringify(b));
 
 // ---- 2. The Worker's /status for a Dutch Tesla
-const src = readFileSync(new URL("../src/evailability-worker.js", import.meta.url), "utf8") + "\nexport { liveStatus };\n";
+const src = readFileSync(new URL("../src/evailability-worker.js", import.meta.url), "utf8") + "\nexport { liveStatus };\nexport function _resetTsl() { tslBatchMemo = { at: 0, v: null }; }\n";
 const tmp = new URL(`../src/.test-ndw-batch-${process.pid}.mjs`, import.meta.url);
 writeFileSync(tmp, src);
 let W;
@@ -83,6 +86,33 @@ globalThis.fetch = async () => new Response(JSON.stringify({ features: [feat("US
 const st = await W.liveStatus({ id: "t1", brand: "tesla", country: "NL", lat: 52.061, lon: 5.2, minKw: 150 }, env);
 check("Worker: checkedAt = batchAt = the job's batch time", st && st.batchAt === "2026-12-05T11:10:00.000Z" && st.checkedAt === st.batchAt, JSON.stringify(st && { c: st.checkedAt, b: st.batchAt }));
 check("Worker: batched, no changedAt, note", st && st.batched && st.changedAt == null && /6 hours/.test(st.note || ""));
+
+// ---- 2b. Worker 0.40.0: NDW switches Tesla to a push (counts change every run) → live; quiet for 6 h → batched again
+check("tslMode: a row from before 0.40.0 (at/before 6 h apart) stays batch",
+  occ.tslMode({ at: "2026-12-07T11:05:33Z", before: "2026-12-07T05:05:32Z" }, false, Date.parse("2026-12-07T14:35:00Z")).mode === "batch");
+check("row after the 11:10 batch: mode batch", batchRow()?.mode === "batch", JSON.stringify(batchRow()));
+for (const [t, free] of [["11:15", 21], ["11:20", 20]]) { teslaFree = free; await run(`2026-12-05T${t}:00Z`); }
+check("3 changes within 6 h: still batch", batchRow()?.mode === "batch" && batchRow()?.changes?.length === 3, JSON.stringify(batchRow()));
+teslaFree = 19; await run("2026-12-05T11:25:00Z");
+b = batchRow();
+check("4th change within 6 h: mode live", b?.mode === "live" && b.at === "2026-12-05T11:25:00Z", JSON.stringify(b));
+const fresh = new Date(Date.now() - 2 * 60000).toISOString();
+const statusWith = async (id, lu) => {
+  W._resetTsl();
+  globalThis.fetch = async () => new Response(JSON.stringify({ features: [feat("US-TSL-bunnik", "TSL", "Tesla", 52.061, 19, 24, lu)] }), { headers: { "content-type": "application/json" } });
+  return W.liveStatus({ id, brand: "tesla", country: "NL", lat: 52.061, lon: 5.2, minKw: 150 }, env);
+};
+let lv = await statusWith("t2", fresh);
+check("Worker live: not batched, no note, no batchAt, checkedAt now", lv && !lv.batched && !lv.note && !lv.batchAt && Date.now() - Date.parse(lv.checkedAt) < 60000, JSON.stringify(lv));
+check("Worker live: changedAt from a recent last_updated", lv && lv.changedAt === fresh && lv.ndwUpdated === undefined, JSON.stringify(lv && { c: lv.changedAt }));
+check("Worker live: nearby entry not batched either", lv?.nearby?.[0] && lv.nearby[0].changedAt === fresh, JSON.stringify(lv?.nearby));
+lv = await statusWith("t3", "2026-12-03T09:27:44.676Z");
+check("Worker live, last_updated still days old: no changedAt (not greyed with ?), not offline", lv && lv.changedAt == null && lv.state === "free", JSON.stringify(lv && { c: lv.changedAt, s: lv.state }));
+await run("2026-12-05T17:30:00Z");
+b = batchRow();
+check("no change for 6 h: batch again (written without a new batch)", b?.mode === "batch" && b.at === "2026-12-05T11:25:00Z" && b.changes.length === 0, JSON.stringify(b));
+lv = await statusWith("t4", fresh);
+check("Worker after that: batched again, checkedAt = batch time", lv?.batched && lv.batchAt === "2026-12-05T11:25:00.000Z", JSON.stringify(lv && { b: lv.batched, a: lv.batchAt }));
 
 // ---- 3. The app's chart (headless Chromium)
 globalThis.setTimeout = realSetTimeout; // Playwright needs real timers

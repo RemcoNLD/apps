@@ -321,6 +321,21 @@ async function ndwFileStream(fetchImpl = fetch) {
 export const ndwBatched = (f) => String(f?.properties?.cpo_id || "").toUpperCase() === "TSL" || /^US-TSL-/i.test(String(f?.id || ""));
 const ndwAvail = (f) => ((f.properties || {}).availabilities || []).map((e) => [e.available, e.total]);
 function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; }
+// Live or batched (0.40.0): the Tesla signature's change times of the last TSL_WINDOW_H hours. Batched (every 6 h)
+// gives 1–2 in that window, live (NDW's push) many. "live" from TSL_LIVE_MIN changes, "batch" again at ≤ TSL_BATCH_MAX;
+// in between the previous mode stays (so a quiet night hour doesn't flip it). Rows from before 0.40.0 have no
+// changes list: their at/before count.
+export const TSL_WINDOW_H = 6, TSL_LIVE_MIN = 4, TSL_BATCH_MAX = 2;
+export function tslMode(prev, changed, now) {
+  const cut = now - TSL_WINDOW_H * 3600000;
+  const list = (prev?.changes || [prev?.before, prev?.at].filter(Boolean))
+    .filter((t) => Date.parse(t) > cut);
+  if (changed) list.push(iso(now));
+  const changes = [...new Set(list)].slice(-20);
+  const was = prev?.mode || "batch";
+  const mode = changes.length >= TSL_LIVE_MIN ? "live" : changes.length <= TSL_BATCH_MAX ? "batch" : was;
+  return { mode, changes };
+}
 // When the last Tesla batch came, from the readings already in the tiles: the newest slot of the last two days
 // where any Dutch Tesla site's count changed (start of that slot, UTC ISO). Used once, before the job has seen a batch.
 export function tslBatchFromTiles(tiles, now) {
@@ -727,12 +742,23 @@ export async function runOccupancy(env, opts) {
       }
     }
     // Tesla's batch time (0.35.0): the Worker's /status gives a Dutch Tesla number this age. Written only on a change.
+    // 0.40.0: also whether Tesla is still batched. NDW (7 Dec 2026): Tesla's push connection is on NDW's staging only,
+    // production pulls every 6 h; once the push is live the counts change many times an hour. So the row keeps the
+    // change times of the last 6 h and mode "live" / "batch" (tslMode()); the Worker treats Tesla as live in "live".
     let tslPut = null;
     if (fileInfo?.tsl) {
       const prevB = await stateGet(db, "ndwbatch:TSL");
-      if (!prevB) tslPut = { sig: fileInfo.tsl.sig, at: tslBatchFromTiles(tiles, now), n: fileInfo.tsl.n, from: "tiles" };
-      else if (prevB.sig !== fileInfo.tsl.sig) tslPut = { sig: fileInfo.tsl.sig, at: iso(now), n: fileInfo.tsl.n, before: prevB.at || null };
-      if (tslPut) log(`NDW Tesla batch: ${tslPut.at} (${tslPut.n} sites${tslPut.from ? ", from the tiles" : ""})`);
+      if (!prevB) {
+        const at = tslBatchFromTiles(tiles, now);
+        tslPut = { sig: fileInfo.tsl.sig, at, n: fileInfo.tsl.n, from: "tiles", mode: "batch", changes: at ? [at] : [] };
+      } else {
+        const changed = prevB.sig !== fileInfo.tsl.sig;
+        const m = tslMode(prevB, changed, now);
+        if (changed) tslPut = { sig: fileInfo.tsl.sig, at: iso(now), n: fileInfo.tsl.n, before: prevB.at || null, ...m };
+        else if (m.mode !== (prevB.mode || "batch")) tslPut = { ...prevB, ...m };
+        if (tslPut && tslPut.mode !== (prevB.mode || "batch")) log(`NDW Tesla now ${tslPut.mode === "live" ? "live (pushed)" : "batched again"}: ${tslPut.changes.length} changes in ${TSL_WINDOW_H} h`);
+      }
+      if (tslPut && (tslPut.from || tslPut.at === iso(now))) log(`NDW Tesla batch: ${tslPut.at} (${tslPut.n} sites${tslPut.from ? ", from the tiles" : ""})`);
     }
     const nlCount = Object.keys(readings).length;
     pacer.why.NDW = nlMode === "file" ? "not needed: the file had everything" : "boxes: only in the GitHub job";

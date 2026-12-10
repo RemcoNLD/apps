@@ -11,6 +11,12 @@
 //
 // Both files are read as streams: the CSV line by line, the XML tag by tag, so neither sits in memory whole.
 
+import { d1Retry } from "./occ-job.js";
+
+// 0.40.1: D1 calls here go through d1Retry too (10 Dec 05:00 UTC France's snapshot write got "D1_ERROR: internal
+// error" and the run counted as failed; sent again after 1 s / 3 s it would have worked).
+const d1log = (...a) => console.log("Live", ...a);
+
 export const LIVE_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS live (cc TEXT PRIMARY KEY, body TEXT NOT NULL, at TEXT) WITHOUT ROWID",
 ];
@@ -22,7 +28,7 @@ const parseT = (s) => { if (!s) return null; const t = Date.parse(String(s).trim
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 
 export async function liveGet(db, cc) {
-  const row = await db.prepare("SELECT body FROM live WHERE cc = ?").bind(cc).first("body");
+  const row = await d1Retry(() => db.prepare("SELECT body FROM live WHERE cc = ?").bind(cc).first("body"), undefined, d1log);
   if (row == null) return null;
   try { return JSON.parse(row); } catch (_) { return null; }
 }
@@ -260,7 +266,7 @@ async function fetchRetry(url, init, tries = 3, deadline = null) {
 // → {FR: {...}, PT: {...}} one summary per country, for the run log.
 export async function runLive(env, opts) {
   const db = env.DB;
-  await db.batch(LIVE_SCHEMA.map((q) => db.prepare(q)));
+  await d1Retry(() => db.batch(LIVE_SCHEMA.map((q) => db.prepare(q))), undefined, d1log);
   const out = {};
   const jobs = [];
   if (opts.fr) jobs.push((async () => {
@@ -275,7 +281,7 @@ export async function runLive(env, opts) {
       const at = Date.now();
       const { doc, hits } = frDoc(idx, rows, n, at, { url: res.url || FR_URL, bytes, secs: Math.round((at - t0) / 100) / 10 });
       if (n < 1000 || !Object.keys(doc.s).length) { out.FR = { ok: 0, error: `only ${n} rows, ${Object.keys(doc.s).length} sites` }; return; }
-      await livePut(db, "FR", doc, doc.at).run();
+      await d1Retry(() => livePut(db, "FR", doc, doc.at).run(), undefined, d1log);
       out.FR = { ok: 1, rows: n, hits, sites: Object.keys(doc.s).length, bytes, secs: doc.secs };
     } catch (e) { out.FR = { ok: 0, error: String(e.message || e).slice(0, 80) }; }
   })());
@@ -305,7 +311,7 @@ export async function runLive(env, opts) {
       const doc = { pub, at: iso(at), etag: res.headers.get("ETag"), index: idx.built, url, bytes, secs: Math.round((at - t0) / 100) / 10,
         codes: "F free, U in use, O out of order, ? unknown, - not in the live file; ages: minutes before pub",
         source: "MOBI.E / NAP Portugal", runner: "cloudflare", s };
-      await livePut(db, "PT", doc, doc.at).run();
+      await d1Retry(() => livePut(db, "PT", doc, doc.at).run(), undefined, d1log);
       out.PT = { ok: 1, rows, hits, sites: Object.keys(s).length, bytes, secs: doc.secs, pub,
         unknown: Object.keys(raw).filter((k) => !PT_CODE[k.replace(/\s/g, "").toLowerCase()]).slice(0, 5) };
     } catch (e) { out.PT = { ok: 0, error: String(e.message || e).slice(0, 80) }; }

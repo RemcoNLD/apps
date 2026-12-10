@@ -4,7 +4,7 @@
 // Since 0.21.0 (28 Nov 2026) it also makes the France and Portugal live snapshots (src/live-job.js) and runs the
 // nightly fold of the occupancy profiles (src/occ-fold.js); without Workers Paid the fallback runner does
 // (tools/occ-fallback.py: GitHub, then the Synology), writing the same D1 rows through Cloudflare's D1 API.
-import { runOccupancy, occTileFromDb, occLogText, occStatus, OCC_RUNNERS } from "./occ-job.js";
+import { runOccupancy, occTileFromDb, occLogText, occStatus, OCC_RUNNERS, d1Retry } from "./occ-job.js";
 import { runLive, liveGet } from "./live-job.js";
 import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } from "./files-job.js";
 //
@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.40.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.40.1"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -5525,10 +5525,10 @@ async function occTick(env, at = Date.now()) {
   const frOn = !!setting(env, "frLive");
   let liveInfo = null;
   let ptBusy = null;
-  try { ptBusy = JSON.parse((await env.DB.prepare("SELECT body FROM occ_state WHERE key = 'livelock:PT'").first("body")) || "null"); } catch (_) {}
+  try { ptBusy = JSON.parse((await d1Retry(() => env.DB.prepare("SELECT body FROM occ_state WHERE key = 'livelock:PT'").first("body"))) || "null"); } catch (_) {}
   const ptOn = !(ptBusy && at - Date.parse(ptBusy.at) < LIVE_LOCK_MS);
-  const setPtLock = (v) => env.DB.prepare("INSERT INTO occ_state (key, body) VALUES ('livelock:PT', ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body")
-    .bind(JSON.stringify(v)).run().catch(() => {});
+  const setPtLock = (v) => d1Retry(() => env.DB.prepare("INSERT INTO occ_state (key, body) VALUES ('livelock:PT', ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body")
+    .bind(JSON.stringify(v)).run()).catch(() => {});
   const liveP = (async () => {
     if (ptOn) await setPtLock({ at: new Date(at).toISOString() });
     try {

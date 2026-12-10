@@ -612,9 +612,11 @@ function prune(tiles, now, keepDays, folded) {
 }
 
 // ---------------------------------------------------------------- D1
-async function ensureSchema(db) { await db.batch(OCC_SCHEMA.map((q) => db.prepare(q))); }
-async function stateGet(db, key) {
-  const body = await db.prepare("SELECT body FROM occ_state WHERE key = ?").bind(key).first("body");
+// 0.40.1: the schema batch and every state read go through d1Retry as well (10 Dec 05:00:50 UTC the lock read at
+// the very start of the run got "D1_ERROR: internal error" and the slot was lost; 0.38.0 only covered later calls).
+async function ensureSchema(db, log) { await d1Retry(() => db.batch(OCC_SCHEMA.map((q) => db.prepare(q))), undefined, log); }
+async function stateGet(db, key, log) {
+  const body = await d1Retry(() => db.prepare("SELECT body FROM occ_state WHERE key = ?").bind(key).first("body"), undefined, log);
   if (body == null) return null;
   try { return JSON.parse(body); } catch (_) { return null; }
 }
@@ -690,10 +692,10 @@ export async function runOccupancy(env, opts) {
   if (!db) return { skipped: "no D1 binding" };
   const t0 = Date.now();
   const now = opts.now ?? Date.now();
-  await ensureSchema(db);
-  const lock = await stateGet(db, "lock");
+  await ensureSchema(db, log);
+  const lock = await stateGet(db, "lock", log);
   if (lock && now - (parseT(lock.at) || 0) < LOCK_MIN * 60000 && !opts.force) return { skipped: `a run started at ${lock.at} is still busy` };
-  await statePut(db, "lock", { at: iso(now) }).run();
+  await d1Retry(() => statePut(db, "lock", { at: iso(now) }).run(), undefined, log);
   try {
     await importSeed(env, log);
     const brands = opts.brands || [];
@@ -715,8 +717,8 @@ export async function runOccupancy(env, opts) {
       } catch (e) { log("Unreadable", r.name, e.message); }
     }
     const before = new Set(Object.keys(tiles));
-    let nl = (await stateGet(db, "nl-sites")) || { at: null, brands: "", sites: {} };
-    const pacer = new Pacer(await stateGet(db, "pace"), now, Number(opts.everyMin) || PACE_LEVELS[0], log, opts.tick);
+    let nl = (await stateGet(db, "nl-sites", log)) || { at: null, brands: "", sites: {} };
+    const pacer = new Pacer(await stateGet(db, "pace", log), now, Number(opts.everyMin) || PACE_LEVELS[0], log, opts.tick);
     const prevBrands = new Set(String(pacer.state.brands || "").split(",").filter(Boolean));
     if (prevBrands.size && [...followed].every((k) => prevBrands.has(k)) && followed.size < prevBrands.size) {
       pacer.lighter("OCPDB", `${prevBrands.size} → ${followed.size} brands`);
@@ -747,7 +749,7 @@ export async function runOccupancy(env, opts) {
     // change times of the last 6 h and mode "live" / "batch" (tslMode()); the Worker treats Tesla as live in "live".
     let tslPut = null;
     if (fileInfo?.tsl) {
-      const prevB = await stateGet(db, "ndwbatch:TSL");
+      const prevB = await stateGet(db, "ndwbatch:TSL", log);
       if (!prevB) {
         const at = tslBatchFromTiles(tiles, now);
         tslPut = { sig: fileInfo.tsl.sig, at, n: fileInfo.tsl.n, from: "tiles", mode: "batch", changes: at ? [at] : [] };
@@ -805,7 +807,7 @@ export async function runOccupancy(env, opts) {
     Object.assign(readings, fr, pt);
 
     for (const [key, [info, c]] of Object.entries(readings)) put(tiles, key, info, c, now);
-    let profile = (await stateGet(db, "profile")) || {};
+    let profile = (await stateGet(db, "profile", log)) || {};
     // The nightly fold (0.21.0): finished days into the weekday profiles and occ_days, today's usual line into the
     // tiles. Inside the run, under its lock, so nothing writes the tiles in between.
     if (opts.fold !== false) {

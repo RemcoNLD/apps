@@ -7,10 +7,11 @@ let fails = 0;
 const check = (name, ok, info = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` (${info})`}`); if (!ok) fails++; };
 
 const DROP = "D1_ERROR: ReadableStream received over RPC disconnected prematurely.";
+const INTERNAL = "D1_ERROR: internal error; reference = e_fPYqxG_1b374bfd3a5a49e898815fe60ae24e4d"; // 10 Dec 05:00:50 UTC
 function fakeD1() {
   const { DatabaseSync } = require("node:sqlite");
   const db = new DatabaseSync(":memory:");
-  const plan = { tileBatchFails: 0, readFails: 0, finFails: 0, batches: 0 };
+  const plan = { tileBatchFails: 0, readFails: 0, finFails: 0, batches: 0, lockFails: 0, liveReadFails: 0, schemaFails: 0 };
   const stmt = (sql, args = []) => ({
     sql,
     bind: (...a) => stmt(sql, a),
@@ -19,10 +20,15 @@ function fakeD1() {
       if (/FROM occ_tiles$/.test(sql) && plan.readFails > 0) { plan.readFails--; throw new Error(DROP); }
       return { results: db.prepare(sql).all(...args).map((r) => ({ ...r })) };
     },
-    first: async (col) => { const r = db.prepare(sql).get(...args); return r ? (col ? r[col] : { ...r }) : null; },
+    first: async (col) => {
+      if (/FROM occ_state WHERE key/.test(sql) && args[0] === "lock" && plan.lockFails > 0) { plan.lockFails--; throw new Error(INTERNAL); }
+      if (/FROM live WHERE cc/.test(sql) && plan.liveReadFails > 0) { plan.liveReadFails--; throw new Error(INTERNAL); }
+      const r = db.prepare(sql).get(...args); return r ? (col ? r[col] : { ...r }) : null;
+    },
   });
   const batch = async (list) => {
     plan.batches++;
+    if (list.some((x) => /CREATE TABLE IF NOT EXISTS/.test(x.sql)) && plan.schemaFails > 0) { plan.schemaFails--; throw new Error(INTERNAL); }
     if (list.some((x) => /INSERT INTO occ_tiles/.test(x.sql)) && plan.tileBatchFails > 0) { plan.tileBatchFails--; throw new Error(DROP); }
     if (list.some((x) => /INTO occ_log/.test(x.sql)) && plan.finFails > 0) { plan.finFails--; throw new Error(DROP); }
     for (const x of list) await x.run(); return [];
@@ -73,6 +79,27 @@ check("…and writes its log line (the slot isn't lost)", after === before + 1, 
 check("…and its heartbeat", JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key='hb:cloudflare'").get().body).at === "2026-12-06T12:40:32Z");
 check("…after a 1 s wait for each drop (tile read, tile write, final batch)", waits.filter((w) => w === 1000).length === 3 && Object.values(env.DB.plan).slice(0, 3).every((x) => x === 0), JSON.stringify({ waits, plan: env.DB.plan }));
 check("…and the lock is released", JSON.parse(env.DB.db.prepare("SELECT body FROM occ_state WHERE key='lock'").get().body).at.startsWith("1970"));
+
+// 4. Worker 0.40.1: the start of the run (schema batch, lock read) and the live job's D1 calls (10 Dec 05:00 UTC).
+check("the 10 Dec \"internal error\" counts as dropped", d1Transient(new Error(INTERNAL)));
+const before2 = env.DB.db.prepare("SELECT COUNT(*) c FROM occ_log").get().c;
+Object.assign(env.DB.plan, { lockFails: 1, schemaFails: 1 });
+waits.length = 0; thrown = null;
+try { r = await runOccupancy(env, { brands, now: T + 600000, tick: T + 600000, fold: false, live }); } catch (e) { thrown = e; }
+check("run whose schema batch and lock read are dropped once doesn't throw", !thrown, thrown?.message);
+check("…writes its log line", env.DB.db.prepare("SELECT COUNT(*) c FROM occ_log").get().c === before2 + 1);
+check("…after two 1 s waits", waits.filter((w) => w === 1000).length === 2 && env.DB.plan.lockFails === 0 && env.DB.plan.schemaFails === 0, JSON.stringify({ waits, plan: env.DB.plan }));
+const { runLive, liveGet } = await import("../src/live-job.js");
+console.log = ((orig) => (...a) => { if (!String(a[0]).startsWith("Live")) orig(...a); })(console.log);
+Object.assign(env.DB.plan, { schemaFails: 1 }); thrown = null;
+try { await runLive(env, { fr: false, pt: false }); } catch (e) { thrown = e; }
+check("live job: a dropped schema batch is sent again", !thrown && env.DB.plan.schemaFails === 0, thrown?.message);
+env.DB.db.prepare("INSERT OR REPLACE INTO live (cc, body, at) VALUES ('PT', ?, 'x')").run(JSON.stringify({ pub: "p1" }));
+Object.assign(env.DB.plan, { liveReadFails: 2 }); thrown = null; let snap = null;
+try { snap = await liveGet(env.DB, "PT"); } catch (e) { thrown = e; }
+check("live job: snapshot read dropped twice still answers", !thrown && snap?.pub === "p1", thrown?.message);
+const src = (await import("node:fs")).readFileSync(new URL("../src/live-job.js", import.meta.url), "utf8");
+check("live job: both snapshot writes go through d1Retry", (src.match(/d1Retry\(\(\) => livePut\(db, "(FR|PT)"/g) || []).length === 2);
 
 console.log(fails ? `${fails} FAILED` : "all passed");
 process.exit(fails ? 1 : 0);

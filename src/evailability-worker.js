@@ -99,7 +99,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.40.1"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.40.2"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -3176,8 +3176,8 @@ const OVERPASS_MIRRORS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
+// 0.40.2 (Remco 13 Dec): maps.mail.ru (VK, Russia) removed; we only use servers we trust with route locations.
 // One Overpass request for all chargers of a batch (not one per charger): service areas near
 // each, with their outlines. A mirror that refuses or hangs is skipped after a few seconds.
 async function fetchWithTimeout(url, init, ms) {

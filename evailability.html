@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.65.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.66.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -3728,7 +3728,13 @@ async function roadsFromMap() {
   const run = ++mapRun;
   mapBusy = true; renderDebug();
   try { await matchRoads(route, run); } finally { if (run === mapRun) { mapBusy = false; renderDebug(); } }
-  if (state.route === route && !route.stepStreets) streetsFromMap(route); // 0.65: after the roads, so one query at a time
+  if (state.route === route) afterRoads(route); // 0.65: after the roads, so one query at a time
+}
+// 0.66: the map's street names, then the roundabouts' exits counted on the map; one query at a time.
+async function afterRoads(route = state.route) {
+  if (!route) return;
+  if (!route.stepStreets) await streetsFromMap(route);
+  if (state.route === route && !route.roundExits) await roundExitsFromMap(route);
 }
 async function matchRoads(route, run) {
   const { coords, km } = route;
@@ -3955,6 +3961,120 @@ async function streetsFromMap(route = state.route, tries = 0) {
   route.stepStreets = out;
   if (state.route === route) { save(); render(); }
 }
+// Roundabout exits counted on the map (0.66, Remco 13 Dec, De Rede in Houten: "bij de tweede rotonde … wordt aangegeven
+// dat ik de eerste afrit moet hebben terwijl het de tweede afrit zou moeten zijn"). The routing service counts only the
+// exits a car may take, so an arm it can't use (a bus road, say) isn't counted, while a driver counts every road that
+// leaves the roundabout. One Overpass query for all roundabouts of the route: the roundabout ways in a small box around
+// each roundabout step and every highway attached to them. Per step: the arm you come in on (the way nearest the route
+// 25 m before the entry, one you may drive onto the roundabout from) and the arm you leave on (25 m past the exit),
+// then the roads you could drive off along in between (not a footway or cycle path, not a one-way road that only comes
+// in), counted by direction (countRoundExits()). route.roundExits {step index:
+// exit number}; {} when none could be counted. turnAt() uses it in place of the routing service's number.
+const ROUND_BOX_DEG = 0.0012, ROUND_ARM_KM = 0.025, ROUND_ARM_M = 15;
+const NOT_ARM = /^(footway|cycleway|path|pedestrian|steps|bridleway|track|corridor|construction|proposed|platform|elevator|raceway|bus_stop)$/;
+let roundRun = 0;
+async function roundExitsFromMap(route = state.route, tries = 0) {
+  if (!route?.turns?.length || !route.coords?.length || route.roundExits) return;
+  const run = ++roundRun, turns = route.turns, total = route.distanceKm;
+  const steps = [];
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i];
+    if (!(t[1] === 7 || (t[5] || "").includes("r"))) continue;
+    const k0 = t[0], k1 = roundExitKm(i);
+    const pts = [pointAtKm(Math.max(0, k0 - ROUND_ARM_KM)), pointAtKm(k0), pointAtKm(k1), pointAtKm(Math.min(total, k1 + ROUND_ARM_KM))];
+    const lats = pts.map((p) => p[1]), lons = pts.map((p) => p[0]), m = ROUND_BOX_DEG;
+    steps.push({ i, k0, k1, box: `${(Math.min(...lats) - m).toFixed(5)},${(Math.min(...lons) - m * 1.6).toFixed(5)},${(Math.max(...lats) + m).toFixed(5)},${(Math.max(...lons) + m * 1.6).toFixed(5)}` });
+  }
+  if (!steps.length) { route.roundExits = {}; return; }
+  const ways = new Map();
+  try {
+    for (let b = 0; b < steps.length; b += 60) {
+      const q = `[out:json][timeout:20];(${steps.slice(b, b + 60).map((x) => `way[highway][junction~"^(roundabout|circular)$"](${x.box});`).join("")})->.r;node(w.r)->.n;way(bn.n)[highway];out body geom;`;
+      const data = await overpass(q);
+      if (run !== roundRun || state.route !== route) return;
+      for (const w of data.elements || []) if (w.type === "way" && w.nodes?.length && w.geometry?.length === w.nodes.length) ways.set(w.id, w);
+    }
+  } catch (e) {
+    if (run !== roundRun || state.route !== route) return;
+    if (tries < 2) setTimeout(() => roundExitsFromMap(route, tries + 1), tries ? 120000 : 30000);
+    return;
+  }
+  route.roundExits = countRoundExits(route, steps, [...ways.values()]);
+  if (state.route === route) { save(); render(); }
+}
+// The counting itself, apart from the query (tested with stubbed ways). Counted by direction around the roundabout's
+// middle, not by following the ring way: a turbo roundabout is often mapped with a way per lane, and from the inner lane
+// the first exit you may take is straight on (Remco 13 Dec 11:17: "het is een soort turbo rotonde … het zijn in die zin
+// niet de rotondes waar de rijbanen echt per se helemaal los liggen"), which is what the routing service counted. So:
+// every roundabout node within ROUND_NEAR_M of the step makes the roundabout; its middle is their average; every road
+// attached to it that runs outward and may be driven away from it is an exit at its angle; arms within ROUND_SAME_DEG of
+// each other are one road (a dual carriageway, or the lanes of a turbo roundabout); going round anticlockwise
+// (right-hand traffic) from the arm you come in on, the arm you leave on is the Nth.
+const ROUND_NEAR_M = 70, ROUND_SAME_DEG = 25;
+function countRoundExits(route, steps, ways) {
+  const isRing = (w) => /^(roundabout|circular)$/.test(w.tags?.junction || "");
+  const lat0 = route.coords[0][1], kx = 111.32 * Math.cos(lat0 * Math.PI / 180), ky = 110.57;
+  const xy = (p) => [p[0] * kx * 1000, p[1] * ky * 1000]; // metres
+  const ringPos = new Map(); // ring node -> [x, y]
+  for (const w of ways) if (isRing(w)) w.nodes.forEach((n, j) => ringPos.set(n, xy([w.geometry[j].lon, w.geometry[j].lat])));
+  const ow = (w) => { const o = w.tags?.oneway; return o === "yes" || o === "1" || o === "true" ? 1 : o === "-1" ? -1 : 0; };
+  const armsOf = (ring) => {
+    const list = [];
+    for (const w of ways) {
+      if (isRing(w) || NOT_ARM.test(w.tags?.highway || "") || w.tags?.area === "yes") continue;
+      w.nodes.forEach((n, j) => { if (ring.has(n)) list.push({ w, j, n }); });
+    }
+    return list;
+  };
+  // Driving along way w from its ring node (index j) away from the roundabout, or towards it.
+  const canLeave = ({ w, j }) => { const o = ow(w); return o === 0 || (o === 1 ? j < w.nodes.length - 1 : j > 0); };
+  const canEnter = ({ w, j }) => { const o = ow(w); return o === 0 || (o === 1 ? j > 0 : j < w.nodes.length - 1); };
+  const distSeg = (p, w) => {
+    let best = Infinity;
+    const g = w.geometry.map((q) => xy([q.lon, q.lat]));
+    for (let j = 0; j < g.length - 1; j++) {
+      const [ax, ay] = g[j], [bx, by] = g[j + 1], dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1e-9;
+      const u = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / len2));
+      best = Math.min(best, Math.hypot(ax + u * dx - p[0], ay + u * dy - p[1]));
+    }
+    return best;
+  };
+  const out = {}, total = route.distanceKm;
+  for (const s of steps) {
+    const pIn = xy(pointAtKm(Math.max(0, s.k0 - ROUND_ARM_KM))), pOut = xy(pointAtKm(Math.min(total, s.k1 + ROUND_ARM_KM)));
+    const a = xy(pointAtKm(s.k0)), b = xy(pointAtKm(s.k1)), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const ring = new Map([...ringPos].filter(([, q]) => Math.hypot(q[0] - mid[0], q[1] - mid[1]) <= ROUND_NEAR_M));
+    if (ring.size < 3) continue;
+    const c = [0, 0];
+    for (const q of ring.values()) { c[0] += q[0] / ring.size; c[1] += q[1] / ring.size; }
+    const ang = (q) => Math.atan2(q[1] - c[1], q[0] - c[0]) * 180 / Math.PI;
+    // Arms that run outward: the far end of the way is further from the middle than the ring node (not a lane link).
+    const arms = armsOf(ring).filter(({ w, j, n }) => {
+      const fj = j === 0 ? w.nodes.length - 1 : 0, far = w.geometry[fj], q = ring.get(n), f = xy([far.lon, far.lat]);
+      if (ringPos.has(w.nodes[fj])) return false; // a link between two lanes of the roundabout
+      return Math.hypot(f[0] - c[0], f[1] - c[1]) > Math.hypot(q[0] - c[0], q[1] - c[1]) + 3;
+    });
+    const near = (p, test) => {
+      let best = null;
+      for (const arm of arms) if (test(arm)) { const d = distSeg(p, arm.w); if (d <= ROUND_ARM_M && (!best || d < best.d)) best = { d, arm }; }
+      return best?.arm || null;
+    };
+    const inArm = near(pIn, canEnter), outArm = near(pOut, canLeave);
+    if (!inArm || !outArm) continue;
+    const a0 = ang(ring.get(inArm.n)), ccw = (q) => ((ang(q) - a0) % 360 + 360) % 360;
+    const dOut = ccw(ring.get(outArm.n));
+    if (dOut < ROUND_SAME_DEG) continue;
+    const ds = arms.filter(canLeave).map((x) => ccw(ring.get(x.n))).filter((d) => d >= ROUND_SAME_DEG && d <= 360 - ROUND_SAME_DEG).sort((x, y) => x - y);
+    let count = 0, last = -Infinity;
+    for (const d of ds) {
+      if (d > dOut + 1e-6) break;
+      if (d - last > ROUND_SAME_DEG) count++;
+      last = d;
+    }
+    if (count >= 1 && count <= 9) out[s.i] = count;
+  }
+  return out;
+}
 // A step's street for display: the routing service's name, unless it is empty or only a road number; then the map's.
 function stepStreet(i) {
   const t = state.route?.turns?.[i];
@@ -4083,7 +4203,7 @@ const refIn = (name) => normRef(((name || "").match(/\b[ABNE] ?\d{1,3}[a-z]?\b/)
 // roundabout the routing service calls "keep left") and the road before; older ones don't.
 function turnAt(i) {
   const t = state.route.turns[i];
-  return { km: t[0], type: t[1], name: t[2] || "", exitNo: t[3] || 0, angle: t[4] ?? null, round: t[1] === 7 || (t[5] || "").includes("r"), prev: t[6] || "", i,
+  return { km: t[0], type: t[1], name: t[2] || "", exitNo: state.route.roundExits?.[i] || t[3] || 0, angle: t[4] ?? null, round: t[1] === 7 || (t[5] || "").includes("r"), prev: t[6] || "", i,
     via: isViaStep(t) ? viaOfStep(t[0]) || { name: "", auto: false } : null };
 }
 // A step at a via point (0.54). The routing service ends every leg with "arrive" (type 10), also at a via
@@ -8188,7 +8308,7 @@ function restore() {
     $("sim").checked = !!saved.sim;
     startDriving();
     if (!state.route.mapRoads) roadsFromMap();
-    else if (!state.route.stepStreets) streetsFromMap();
+    else afterRoads();
     refreshStatus();
   } catch (_) { localStorage.removeItem(STORE_KEY); }
 }
@@ -8327,6 +8447,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.66", date: "2026-12-13", title: { en: "Roundabout exits counted on the map", nl: "Afslagen op rotondes geteld op de kaart", pt: "Saídas das rotundas contadas no mapa" },
+    items: { en: ["The exit number at a roundabout is now counted on the map: every road that leaves the roundabout counts, also one you may not drive onto (such as a bus road), as you count them yourself."],
+      nl: ["Het afslagnummer op een rotonde wordt nu op de kaart geteld: elke weg die van de rotonde afgaat telt mee, ook een weg waar je niet in mag (zoals een busbaan), zoals je zelf telt."],
+      pt: ["O número da saída numa rotunda é agora contado no mapa: conta cada estrada que sai da rotunda, também uma onde não pode entrar (como uma via de autocarros), tal como as conta."] } },
   { v: "0.65", date: "2026-12-13", title: { en: "Street names and roundabouts", nl: "Straatnamen en rotondes", pt: "Nomes das ruas e rotundas" },
     items: { en: ["Instructions name the street from the map where the route only gave a road number or nothing, such as the street at the end of a slip road.", "Just before a roundabout there's no separate keep left or keep right any more: the roundabout's own instruction is enough."],
       nl: ["Instructies noemen de straat volgens de kaart waar de route alleen een wegnummer of niets gaf, zoals de straat aan het eind van een afrit.", "Vlak voor een rotonde komt er geen apart links of rechts aanhouden meer: de instructie van de rotonde zelf is genoeg."],

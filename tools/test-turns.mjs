@@ -684,6 +684,59 @@ await soft("street names", async () => {
   check("Exit 17 with the map's streets: \"17 Utrecht-Kanaleneiland\", then 250 m Europalaan", /17/.test(r.text) && /Kanaleneiland/.test(r.text) && /250 m/.test(r.small) && /Europalaan/.test(r.small) && !/Verhoef/.test(r.text + r.small), JSON.stringify(r));
 });
 
+// 13. Roundabout exits counted on the map (0.66, Remco 13 Dec 11:15/11:17): a turbo roundabout mapped with a way per
+//     lane; the routing service drove the inner lane and said "1st exit" for straight on, where a driver counts the road
+//     to the right first. Stubbed Overpass: outer ring and inner lane (both junction=roundabout), a lane link, a footway,
+//     an entry-only one-way road and a dual carriageway (in and out 8 m apart) must not add exits.
+await soft("roundabout exits", async () => {
+  const r = await page.evaluate(async () => {
+    const lat0 = 52.02, lon0 = 5.15, dLon = 1 / (111.32 * Math.cos(lat0 * Math.PI / 180)), dLat = 1 / 110.57;
+    const C = [lon0 + 1 * dLon, lat0]; // middle of the roundabout, 1 km east of the start
+    const at = (deg, m) => ({ lon: C[0] + Math.cos(deg * Math.PI / 180) * m / 1000 * dLon, lat: C[1] + Math.sin(deg * Math.PI / 180) * m / 1000 * dLat });
+    let id = 100;
+    const nodes = new Map();
+    const node = (deg, m) => { const k = `${deg}/${m}`; if (!nodes.has(k)) nodes.set(k, { id: id++, g: at(deg, m) }); return nodes.get(k); };
+    const way = (wid, tags, list) => ({ type: "way", id: wid, tags, nodes: list.map((n) => n.id), geometry: list.map((n) => n.g) });
+    const outer = [], inner = [];
+    for (let d = 0; d <= 360; d += 30) outer.push(node(d % 360, 22));
+    for (let d = 90; d <= 270; d += 30) inner.push(node(d, 15)); // inner lane: west half only, anticlockwise
+    const elements = [
+      way(1, { highway: "primary", junction: "roundabout" }, outer),
+      way(2, { highway: "primary", junction: "roundabout" }, inner),
+      way(3, { highway: "primary", oneway: "yes" }, [node(270, 15), node(300, 22)]), // lane link inner -> outer
+      way(10, { highway: "primary", name: "De Rede" }, [node(180, 22), node(180, 300)]), // west: in
+      way(11, { highway: "secondary", oneway: "yes" }, [node(270, 22), node(270, 300)]), // south: out only
+      way(12, { highway: "secondary", oneway: "yes" }, [node(240, 300), node(240, 22)]), // south-west: in only
+      way(13, { highway: "footway" }, [node(330, 22), node(330, 200)]),
+      way(14, { highway: "primary", oneway: "yes" }, [node(0, 22), node(0, 300)]), // east: out
+      way(15, { highway: "primary", oneway: "yes" }, [node(30, 300), node(30, 22)]), // east, other carriageway: in
+      way(16, { highway: "residential" }, [node(90, 22), node(90, 300)]), // north
+    ];
+    const route = (endDeg) => {
+      const pts = [[lon0, lat0], [at(180, 22).lon, at(180, 22).lat], [at(endDeg, 22).lon, at(endDeg, 22).lat], [at(endDeg, 300).lon, at(endDeg, 300).lat]];
+      const km = [0]; for (let j = 1; j < pts.length; j++) km.push(km[j - 1] + Math.hypot((pts[j][0] - pts[j - 1][0]) / dLon, (pts[j][1] - pts[j - 1][1]) / dLat));
+      const k0 = km[1], k1 = km[2];
+      return { distanceKm: km[3], coords: pts, km, min: km.map((x) => x), roads: [], exits: [], borders: [], stepStreets: {},
+        turns: [[k0, 7, "", 1, 0, "r", "De Rede", k1], [km[3], 10, "", 0, 0, "", ""]] };
+    };
+    const real = overpass, asked = [];
+    overpass = async (q) => { asked.push(q); return { elements }; };
+    const res = {};
+    try {
+      for (const [name, deg] of [["straight", 0], ["left", 90], ["right", 270]]) {
+        const rt = route(deg);
+        Object.assign(state, { stations: [], roadOverride: null, vias: [], route: rt, user: { km: 0.5, min: 0, offKm: 0, acc: 10, at: Date.now() } });
+        await roundExitsFromMap(rt);
+        res[name] = { n: rt.roundExits?.[0], shown: turnAt(0).exitNo };
+      }
+    } finally { overpass = real; }
+    return { ...res, asked: asked.length, q: asked[0] };
+  });
+  check("Turbo roundabout: straight on is the 2nd exit (the road to the right first), not the routing service's 1st", r.straight?.n === 2 && r.straight?.shown === 2, JSON.stringify(r));
+  check("Turbo roundabout: left is the 3rd exit, right the 1st (footway, entry-only road, lane link and the other carriageway not counted)", r.left?.n === 3 && r.right?.n === 1, JSON.stringify(r));
+  check("Roundabout exits: one query per route, roundabouts and their attached roads", r.asked === 3 && /junction~/.test(r.q) && /way\(bn\.n\)/.test(r.q), String(r.asked));
+});
+
 await browser.close();
 const total = CASES.length + 2 + extra;
 console.log(failed ? `${failed} of ${total} failed` : `all ${total} passed`);

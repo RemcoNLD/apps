@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.64.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.64.1"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -4113,11 +4113,18 @@ function exitTarget(t, left) {
   if (road) return { road };
   const turns = state.route.turns || [];
   const names = [t.name];
-  for (let i = t.i + 1; i < turns.length && turns[i][0] - t.km <= 3; i++) names.push(turns[i][2] || "");
+  // 0.64.1: only the steps this one leads onto (not shown on their own: "continue", the slip road named after the
+  // motorway), up to the next instruction. 13 Dec, exit 17 of the A12: the fork 250 m down the slip road read
+  // "A.C. Verhoefweg", a street ~2 km on (past Europalaan and Taludweg) that belongs to a later instruction.
+  for (let i = t.i + 1; i < turns.length && turns[i][0] - t.km <= 3; i++) {
+    if (isViaStep(turns[i]) || turnShown(turnAt(i))) break;
+    names.push(turns[i][2] || "");
+  }
   for (const n of names) { const r = refIn(n); if (r && r !== left) return { ref: r }; }
   const street = names.find((n) => n && !refIn(n));
   if (street) return { text: street };
-  const x = exitAt(t.km);
+  // The exit's name only for the step that takes the exit; on the slip road (a fork after it) rather nothing.
+  const x = motorwayLeft(t) ? exitAt(t.km) : null;
   return x?.[2] ? { text: x[2] } : null;
 }
 function turnShown(t) {
@@ -8213,9 +8220,9 @@ $("introNext").addEventListener("click", () => {
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
   { v: "0.64", date: "2026-12-13", title: { en: "Exit names as on the sign", nl: "Afritnamen zoals op het bord", pt: "Nomes das saídas como na placa" },
-    items: { en: ["At a motorway exit the instruction shows the exit number with the exit's own name, as on the sign; the street you reach follows on the small line when it comes soon.", "The small line under the instruction only shows the next instruction when it follows within 1 km, no longer the next exit you drive past."],
-      nl: ["Bij een afrit toont de instructie het afritnummer met de naam van de afrit, zoals op het bord; de straat waar je uitkomt volgt op de kleine regel als die snel komt.", "De kleine regel onder de instructie toont alleen nog de volgende instructie als die binnen 1 km komt, niet meer de eerstvolgende afrit waar je langs rijdt."],
-      pt: ["Numa saída de autoestrada a instrução mostra o número com o nome da própria saída, como na placa; a rua onde chega aparece na linha pequena quando vem logo a seguir.", "A linha pequena por baixo da instrução só mostra a instrução seguinte quando vem a menos de 1 km, já não a próxima saída por onde passa."] } },
+    items: { en: ["At a motorway exit the instruction shows the exit number with the exit's own name, as on the sign; the street you reach follows on the small line when it comes soon. A street further on is no longer named at the exit.", "The small line under the instruction only shows the next instruction when it follows within 1 km, no longer the next exit you drive past."],
+      nl: ["Bij een afrit toont de instructie het afritnummer met de naam van de afrit, zoals op het bord; de straat waar je uitkomt volgt op de kleine regel als die snel komt. Een straat verderop wordt niet meer bij de afrit genoemd.", "De kleine regel onder de instructie toont alleen nog de volgende instructie als die binnen 1 km komt, niet meer de eerstvolgende afrit waar je langs rijdt."],
+      pt: ["Numa saída de autoestrada a instrução mostra o número com o nome da própria saída, como na placa; a rua onde chega aparece na linha pequena quando vem logo a seguir. Uma rua mais à frente já não é indicada na saída.", "A linha pequena por baixo da instrução só mostra a instrução seguinte quando vem a menos de 1 km, já não a próxima saída por onde passa."] } },
   { v: "0.63", date: "2026-12-06", title: { en: "One brand per Belgian site", nl: "Eén merk per Belgische locatie", pt: "Uma marca por local na Bélgica" },
     items: { en: ["A Belgian charger that Open Charge Map lists under an old brand no longer shows up as a second brand with the same chargers, when the real operator’s charger is already on the row (Parking Carrefour Burcht: Shell Recharge only, not Allego as well)."],
       nl: ["Een Belgische lader die in Open Charge Map onder een oud merk staat, verschijnt niet meer als tweede merk met dezelfde laadpunten als de lader van de echte exploitant al in de rij staat (Parking Carrefour Burcht: alleen Shell Recharge, niet ook Allego)."],

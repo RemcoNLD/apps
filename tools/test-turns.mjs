@@ -32,7 +32,7 @@ const CASES = [
     roads: [["A27", 0, 30.3]],
     exits: [[29.9, "29", "Houten"]],
     turns: [[30.0, 13, "", 0, 20, "", "A27"], [30.8, 7, "Rondweg", 2, 10, "r", ""]],
-    target: "Rondweg", exit: "29" },
+    target: "Houten", exit: "29" }, // 0.64.1: the roundabout's street is its own instruction (small line), not the exit's
   { name: "Knooppunt Oudenrijn: A2 to A12 (motorway to motorway, no exit number)", km: 10,
     roads: [["A2", 0, 15.5], ["A12", 15.8, 50]],
     exits: [[15.0, "", "Oudenrijn"]],
@@ -42,7 +42,7 @@ const CASES = [
     roads: [["A27", 0, 40.8]],
     exits: [[35.0, "26", "Vianen"], [39.9, "27", "Lexmond"]],
     turns: [[40.0, 13, "A27", 0, 16, "", "A27"], [41.0, 7, "Dorpsstraat", 2, 5, "r", "A27"]],
-    target: "Dorpsstraat", exit: "27" },
+    target: "Lexmond", exit: "27" }, // 0.64.1: as Houten
   { name: "Germany: A3 exit to the B8, ramp named \"A 3\"", km: 50,
     roads: [["A3", 0, 60.9], ["B8", 61.5, 80]],
     exits: [[60.1, "35", "Siegburg"]],
@@ -64,23 +64,23 @@ const CASES = [
   { name: "Nieuwegein, no map roads at all: the steps show the exit", km: 3.6,
     roads: [], exits: [],
     turns: NIEUWEGEIN,
-    target: "Jutphaseweg", exit: "", expectKm: 4.6 },
+    target: "", exit: "", expectKm: 4.6 }, // 0.64.1: Jutphaseweg is 2.4 km and three instructions on: not named here
   { name: "Nieuwegein with the map: short A27 stretch kept for turn by turn, exit number", km: 3.6,
     roads: [], turnRoads: [["A27", 2.1, 4.9]], exits: [[4.55, "28", "Nieuwegein-Zuid"]],
     turns: NIEUWEGEIN,
-    target: "Jutphaseweg", exit: "28", expectKm: 4.6 },
+    target: "Nieuwegein-Zuid", exit: "28", expectKm: 4.6 },
   { name: "Nieuwegein: 50 m past the exit it still shows the exit", km: 4.65,
     roads: [], turnRoads: [["A27", 2.1, 4.9]], exits: [[4.55, "28", "Nieuwegein-Zuid"]],
     turns: NIEUWEGEIN,
-    target: "Jutphaseweg", exit: "28", expectKm: 4.6 },
+    target: "Nieuwegein-Zuid", exit: "28", expectKm: 4.6 },
   { name: "Nieuwegein: on the slip road, keep left is shown, not as A27", km: 4.75,
     roads: [], turnRoads: [["A27", 2.1, 4.9]], exits: [[4.55, "28", "Nieuwegein-Zuid"]],
     turns: NIEUWEGEIN,
-    target: "Jutphaseweg", exit: "", expectKm: 5.0 },
+    target: "", exit: "", expectKm: 5.0 }, // 0.64.1: a fork on the slip road: icon and distance, no street from further on
   { name: "Nieuwegein: then keep right (no fixes: past the 150 m safety net)", km: 5.2,
     roads: [], turnRoads: [["A27", 2.1, 4.9]], exits: [[4.55, "28", "Nieuwegein-Zuid"]],
     turns: NIEUWEGEIN,
-    target: "Jutphaseweg", exit: "", expectKm: 5.4 },
+    target: "", exit: "", expectKm: 5.4 },
   { name: "Roundabout: still shown inside it (until its exit), no \"1st exit\" text", km: 10.1,
     roads: [], exits: [],
     turns: [[10.0, 7, "Sluyterlaan", 1, 80, "r", "Laan"], [10.15, 6, "Sluyterlaan", 0, 0, "", "Sluyterlaan"], [12, 0, "Kruyderlaan", 0, -90, "", "Sluyterlaan"]],
@@ -301,6 +301,10 @@ await soft("Row", async () => {
     // Kanaleneiland, Europalaan) to the A.C. Verhoefweg; the row read "1.7 km 17 A.C. Verhoef… / daarna 250 m A.C. Verhoefweg".
     res.verhoef = row({ roads: [{ ref: "A12", country: "NL", fromKm: 14.1, toKm: 16.2 }], exits: [[15.1, "18", "Utrecht-Lunetten"], [16.12, "17", "Utrecht-Kanaleneiland"]],
       turns: [[14.06, 13, "A12", 0, 1, "", "A27"], [16.15, 13, "A12", 0, 10, "", "A12"], [16.4, 12, "A.C. Verhoefweg", 0, -20, "", "A12"], [16.9, 7, "Herman Heijermanshove", 3, -89, "r", "Galecopperlaan"]] }, 14.45);
+    // The same as the routing service names it: the slip road and Europalaan/Taludweg all "A12", A.C. Verhoefweg only
+    // ~2 km on (Remco: "eerst onder andere over de Taludweg voordat je bij de A.C. Verhoefweg bent").
+    res.verhoefReal = row({ roads: [{ ref: "A12", country: "NL", fromKm: 14.1, toKm: 16.2 }], exits: [[15.1, "18", "Utrecht-Lunetten"], [16.12, "17", "Utrecht-Kanaleneiland"]],
+      turns: [[14.06, 13, "A12", 0, 1, "", "A27"], [16.15, 13, "A12", 0, 10, "", "A12"], [16.4, 12, "A12", 0, -20, "", "A12"], [18.3, 13, "A.C. Verhoefweg", 0, 10, "", "A12"], [18.6, 7, "Herman Heijermanshove", 3, -89, "r", "Galecopperlaan"]] }, 14.45);
     res.verhoefFar = row({ roads: [{ ref: "A12", country: "NL", fromKm: 14.1, toKm: 16.2 }], exits: [[15.1, "18", "Utrecht-Lunetten"], [16.12, "17", "Utrecht-Kanaleneiland"]],
       turns: [[14.06, 13, "A12", 0, 1, "", "A27"], [16.15, 13, "A12", 0, 10, "", "A12"], [17.6, 0, "A.C. Verhoefweg", 0, -80, "", "A12"]] }, 14.45);
     res.rijnsweerd = row({ roads: [{ ref: "A27", country: "NL", fromKm: 0, toKm: 10.7 }, { ref: "A28", country: "NL", fromKm: 10.7, toKm: 40 }],
@@ -312,6 +316,7 @@ await soft("Row", async () => {
   check("Row on a motorway (0.64): no small line for the next exit you pass", rows.motorway.small === "", JSON.stringify(rows.motorway));
   check("Exit 17 (13 Dec): big line \"17 Utrecht-Kanaleneiland\", not the street", rows.verhoef.exit === "17" && /Kanaleneiland/.test(rows.verhoef.text) && !/Verhoef/.test(rows.verhoef.text), JSON.stringify(rows.verhoef));
   check("Exit 17 (13 Dec): the fork 250 m on goes on the small line with the street", /then/.test(rows.verhoef.small) && /250 m/.test(rows.verhoef.small) && /Verhoefweg/.test(rows.verhoef.small), JSON.stringify(rows.verhoef));
+  check("Exit 17 as routed (13 Dec): the fork 250 m on has no street from 2 km further", /then/.test(rows.verhoefReal.small) && /250 m/.test(rows.verhoefReal.small) && !/Verhoef/.test(rows.verhoefReal.small + rows.verhoefReal.text) && /Kanaleneiland/.test(rows.verhoefReal.text), JSON.stringify(rows.verhoefReal));
   check("Exit 17, next step 1.45 km on: no small line at all", rows.verhoefFar.small === "" && /Kanaleneiland/.test(rows.verhoefFar.text), JSON.stringify(rows.verhoefFar));
   check("Knooppunt Rijnsweerd A27 → A28: target A28, no exit number", /A28/.test(rows.rijnsweerd.text) && rows.rijnsweerd.exit === "", JSON.stringify(rows.rijnsweerd));
   // Layout at 320 px: the big line's target isn't cut, the small line fits, the row is no taller than before.

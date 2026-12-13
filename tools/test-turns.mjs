@@ -297,13 +297,22 @@ await soft("Row", async () => {
     res.then = row({ roads: [], exits: [], turns: [[10, 1, "De Polder", 0, 80, "", "Rondweg"], [10.3, 0, "Plantagepolder", 0, -85, "", "De Polder"]] }, 9.5);
     res.motorway = row({ roads: [{ ref: "A27", country: "NL", fromKm: 0, toKm: 40 }], exits: [[12, "18", "Utrecht-Lunetten"], [30, "17", "Utrecht-Zuid"]],
       turns: [[30.1, 13, "A27", 0, 15, "", "A27"], [32, 1, "Waterlinieweg", 0, 80, "", ""]] }, 10);
+    // 13 Dec 10:06 (app 0.63.0, route to Lodewijk van Deysselhove as #f7fejw): A12 westbound, exit 17 (Utrecht-Zuid /
+    // Kanaleneiland, Europalaan) to the A.C. Verhoefweg; the row read "1.7 km 17 A.C. Verhoef… / daarna 250 m A.C. Verhoefweg".
+    res.verhoef = row({ roads: [{ ref: "A12", country: "NL", fromKm: 14.1, toKm: 16.2 }], exits: [[15.1, "18", "Utrecht-Lunetten"], [16.12, "17", "Utrecht-Kanaleneiland"]],
+      turns: [[14.06, 13, "A12", 0, 1, "", "A27"], [16.15, 13, "A12", 0, 10, "", "A12"], [16.4, 12, "A.C. Verhoefweg", 0, -20, "", "A12"], [16.9, 7, "Herman Heijermanshove", 3, -89, "r", "Galecopperlaan"]] }, 14.45);
+    res.verhoefFar = row({ roads: [{ ref: "A12", country: "NL", fromKm: 14.1, toKm: 16.2 }], exits: [[15.1, "18", "Utrecht-Lunetten"], [16.12, "17", "Utrecht-Kanaleneiland"]],
+      turns: [[14.06, 13, "A12", 0, 1, "", "A27"], [16.15, 13, "A12", 0, 10, "", "A12"], [17.6, 0, "A.C. Verhoefweg", 0, -80, "", "A12"]] }, 14.45);
     res.rijnsweerd = row({ roads: [{ ref: "A27", country: "NL", fromKm: 0, toKm: 10.7 }, { ref: "A28", country: "NL", fromKm: 10.7, toKm: 40 }],
       exits: [[10.2, "", "Rijnsweerd"], [10.5, "18", "Utrecht-Lunetten"]], turns: [[10.63, 13, "A28", 0, 9, "", "A27"]] }, 9.2);
     return res;
   }, base);
   check("Row on an N road: no exit box, no exit line", !/18|Utrecht/.test(rows.nroad.text + rows.nroad.small), JSON.stringify(rows.nroad));
   check("Row: the step after it within 1 km goes on the small line", /then/.test(rows.then.small) && /Plantagepolder/.test(rows.then.small) && /300 m/.test(rows.then.small), JSON.stringify(rows.then));
-  check("Row on a motorway: the next exit you pass on the small line", /exit/.test(rows.motorway.small) && /18/.test(rows.motorway.small) && /2\.0 km/.test(rows.motorway.small), JSON.stringify(rows.motorway));
+  check("Row on a motorway (0.64): no small line for the next exit you pass", rows.motorway.small === "", JSON.stringify(rows.motorway));
+  check("Exit 17 (13 Dec): big line \"17 Utrecht-Kanaleneiland\", not the street", rows.verhoef.exit === "17" && /Kanaleneiland/.test(rows.verhoef.text) && !/Verhoef/.test(rows.verhoef.text), JSON.stringify(rows.verhoef));
+  check("Exit 17 (13 Dec): the fork 250 m on goes on the small line with the street", /then/.test(rows.verhoef.small) && /250 m/.test(rows.verhoef.small) && /Verhoefweg/.test(rows.verhoef.small), JSON.stringify(rows.verhoef));
+  check("Exit 17, next step 1.45 km on: no small line at all", rows.verhoefFar.small === "" && /Kanaleneiland/.test(rows.verhoefFar.text), JSON.stringify(rows.verhoefFar));
   check("Knooppunt Rijnsweerd A27 → A28: target A28, no exit number", /A28/.test(rows.rijnsweerd.text) && rows.rijnsweerd.exit === "", JSON.stringify(rows.rijnsweerd));
   // Layout at 320 px: the big line's target isn't cut, the small line fits, the row is no taller than before.
   await page.setViewportSize({ width: 320, height: 640 });

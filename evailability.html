@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.63.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.64.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -2303,7 +2303,7 @@ const HELP_I18N = {
   <p>Je bestemming staat bovenaan, jij onderaan, en de laders daartussen in de volgorde waarin je ze tegenkomt. Elke rij toont de afstand en rijtijd tot de lader zelf (na een afrit of aan de overkant inclusief het stuk erheen en het keren) en het maximale vermogen (<span class="kw">${BOLT}</span>).</p>
   <p>Ook de hoofdwegen tot je bestemming staan op de lijn, in de stijl van de borden in dat land, elk met hoe ver vooruit hij begint en hoe lang hij is (↕). Bovenaan staan de weg waarop je rijdt en de volgende twee. Liever minder rijen? Tik op een wegrij, of zet in de merkenknop (linksboven) <b>Hoofdwegen op de lijn</b> op <b>Alleen wisselingen</b>: dan staat er alleen een wegnummer waar de weg verandert. Tik op een wegnummer op de lijn om de rijen terug te halen.</p>
   <p>Het <b>☰ menu</b> linksboven bevat Route wijzigen en Help. Rechtsboven staat hoe oud de <b>status van de laders</b> is; tik erop om bij te werken.</p>
-  <p>Jouw eigen rij toont de <b>volgende afslag</b>: een grote pijl, de aftellende afstand en de weg die je op gaat. Bij een rotonde zie je welke afslag je neemt. In de laatste 500 m pulseert de rij in de richting van je afslag. Een kleinere regel eronder toont de afslag daarna als die snel komt, of op een snelweg de <b>volgende afrit</b> aan jouw kant. Een tussenpunt staat er als blauwe stip met zijn naam. Een aanwijzing blijft staan tot je hem voorbij bent.</p>
+  <p>Jouw eigen rij toont de <b>volgende afslag</b>: een grote pijl, de aftellende afstand en de weg die je op gaat. Bij een rotonde zie je welke afslag je neemt. In de laatste 500 m pulseert de rij in de richting van je afslag. Een kleinere regel eronder toont de afslag daarna, alleen als die binnen 1 km komt. Bij een afrit staat het afritnummer met de naam van de afrit, zoals op het bord. Een tussenpunt staat er als blauwe stip met zijn naam. Een aanwijzing blijft staan tot je hem voorbij bent.</p>
   <p>Ben je <b>aangekomen</b>, dan toont de lijst de laders binnen 15 km van je bestemming, de dichtstbijzijnde onderaan. Tik op <b>Ga</b> (of houd een lader ingedrukt en kies Route hierheen plannen) om erheen te rijden.</p>
   <p>De onderste regel toont een kompas, de tijd van je laatste locatie-update, en de weg waarop je rijdt met de eerstvolgende afrit of plaats (bijvoorbeeld A17 Zevenbergen), of op kleinere wegen de plaats en straat.</p>
 
@@ -2389,7 +2389,7 @@ const HELP_I18N = {
   <p>O seu destino está em cima, você em baixo, e os carregadores pelo meio, pela ordem em que os encontra. Cada linha mostra a distância e o tempo de condução até ao próprio carregador (depois de uma saída ou do outro lado da estrada, incluindo o caminho até lá e a inversão de marcha) e a potência máxima (<span class="kw">${BOLT}</span>).</p>
   <p>As estradas principais até ao destino também estão na linha, com o estilo da sinalização de cada país, cada uma com a que distância começa e quanto mede (↕). Em cima aparece a estrada em que está e as duas seguintes. Prefere menos linhas? Toque numa linha de estrada, ou no botão das marcas (canto superior esquerdo) defina <b>Estradas principais na linha</b> como <b>Só mudanças</b>: o número da estrada só aparece onde a estrada muda. Toque num número de estrada na linha para voltar a mostrar as linhas.</p>
   <p>O <b>menu ☰</b> no canto superior esquerdo tem Alterar percurso e Ajuda. No canto superior direito vê a idade do <b>estado dos carregadores</b>; toque para atualizar.</p>
-  <p>A sua própria linha mostra a <b>próxima manobra</b>: uma seta grande, a distância a diminuir e a estrada para onde vira. Numa rotunda vê qual a saída a tomar. Nos últimos 500 m a linha pulsa no sentido da manobra. Uma linha mais pequena por baixo mostra a manobra seguinte quando vem logo a seguir, ou numa autoestrada a <b>próxima saída</b> do seu lado. Um ponto intermédio aparece como um ponto azul com o seu nome. Uma indicação fica até a ter passado.</p>
+  <p>A sua própria linha mostra a <b>próxima manobra</b>: uma seta grande, a distância a diminuir e a estrada para onde vira. Numa rotunda vê qual a saída a tomar. Nos últimos 500 m a linha pulsa no sentido da manobra. Uma linha mais pequena por baixo mostra a manobra seguinte, só quando vem a menos de 1 km. Numa saída aparece o número com o nome da saída, como na placa. Um ponto intermédio aparece como um ponto azul com o seu nome. Uma indicação fica até a ter passado.</p>
   <p>Quando <b>chega ao destino</b>, a lista mostra os carregadores a menos de 15 km do destino, o mais próximo em baixo. Toque em <b>Ir</b> (ou mantenha premido um carregador e escolha Planear percurso até aqui) para ir até lá.</p>
   <p>A linha de baixo mostra uma bússola, a hora da última atualização de localização e a estrada em que está com a saída ou localidade seguinte (por exemplo A17 Zevenbergen), ou em estradas menores a localidade e a rua.</p>
 
@@ -4291,21 +4291,7 @@ function roundaboutText(t) {
   const what = t.exitNo ? "" : t.angle != null && Math.abs(t.angle) < 30 ? "straight on" : "";
   return what ? `<span class="turn-how">${what}</span>` : "";
 }
-// The next numbered exit, only while you're on a motorway (0.54: also on an N road before, 12 km ahead).
 const isMotorwayRef = (ref) => /^[AE] ?\d/i.test(ref || "");
-function nextExit(turnKm) {
-  const exits = state.route?.exits;
-  const u = state.user;
-  const here = u.at != null && u.offKm <= ON_ROUTE_KM && (u.acc == null || u.acc <= 100) ? roadAtIn(turnParts(), u.km) : null;
-  if (!exits?.length || !here || !isMotorwayRef(withOverride(here)?.ref)) return null;
-  const x = exits.find(([km, ref]) => km > u.km + 0.03 && ref); // numbered exits only (not knooppunten)
-  if (!x || x[0] - u.km > 30) return null;
-  if (turnKm != null && Math.abs(turnKm - x[0]) < 1.2) return { ...x, isTurn: true };
-  return { km: x[0], ref: x[1], name: x[2] };
-}
-function exitSign(ref, name) {
-  return `<span class="exit-sign">${ref ? `<b>${esc(ref)}</b>` : ""}${name ? `<span>${esc(name)}</span>` : ""}</span>`;
-}
 // Which way the last-500-m pulse sweeps: the way the instruction turns; roundabouts by their exit.
 let turnPulse = "", turnFast = false;
 const LEFT_TYPES = [0, 2, 4, 9, 12], RIGHT_TYPES = [1, 3, 5, 13];
@@ -4334,10 +4320,20 @@ function stepExit(t) {
   const tx = exitAt(t.km);
   return tx?.[1] ? tx : null;
 }
+// What the big line names at a numbered exit (0.64, Remco 13 Dec: "17 A.C. Verhoefweg" read as exit 17 being
+// called A.C. Verhoefweg, while the sign says Utrecht-Zuid / Kanaleneiland). Like the sign: the exit's own name;
+// a numbered road it leads to (N11, B8) stays as its badge. The street the slip road reaches is the next
+// instruction's business ("then … A.C. Verhoefweg" when that comes within 1 km). No name known: as before.
+function exitStepTarget(t, tx) {
+  const left = motorwayLeft(t) || slipFrom(t);
+  const x = left ? exitTarget(t, left) : null;
+  if (x?.road || x?.ref || !tx?.[2]) return turnTarget(t);
+  return `<span class="turn-txt">${esc(tx[2])}</span>`;
+}
 // Your row (0.54, Remco 29 Nov: "grote en kleine regel voor navolgende instructie"): a big line with the
 // step (icon, distance, the exit number when this step takes it, where it leads; never cut, only a long
 // street name shortens) and, when there's something to say, a small line under it: "then" with the step
-// after it when that follows within 1 km, otherwise on a motorway the next exit you pass. Before, the next
+// after it when that follows within 1 km (0.64: nothing else; until 0.63 on a motorway the next exit you pass). Before, the next
 // exit sat in a box on the right, also on N roads, and covered the target.
 const THEN_WITHIN_KM = 1;
 function turnRow() {
@@ -4350,17 +4346,17 @@ function turnRow() {
   const atExit = tx ? `<span class="exit-sign"><b>${esc(tx[1])}</b></span>` : "";
   let small = "";
   const f = t.type === 10 && !t.via ? null : followingTurn(t);
+  // 0.64 (Remco 13 Dec: "dat tweede regeltje moet alleen maar getoond worden op moment dat er binnen een relatieve
+  // korte afstand … volgende instructie volgt"): only the step after it, within 1 km. No more countdown to the
+  // next exit you drive past on a motorway.
   if (f && f.km - t.km <= THEN_WITHIN_KM) {
     small = `<div class="then"><span class="then-w">then</span><span class="then-ico" aria-hidden="true">${turnIcon(f)}</span><span class="dist">${fmtDist(f.km - t.km)}</span>${turnTarget(f)}</div>`;
-  } else {
-    const ex = nextExit(t.km);
-    if (ex && !ex.isTurn) small = `<div class="then"><span class="then-w">exit</span>${exitSign(ex.ref, ex.name)}<span class="dist">${fmtDist(ex.km - u.km)}</span></div>`;
   }
   // The last 500 m: the turn and its distance pulse white and black, so they stand out.
   const soon = t.km - u.km < 0.5 ? " soon" : "";
   if (soon) { turnPulse = turnDir(t); turnFast = t.km - u.km < 0.05; }
   // The next turn takes the place of your arrow, big, at the end of the road line.
-  return `<span class="turn-marker${soon}" aria-hidden="true">${turnIcon(t)}</span><div class="turn-lines"><div class="turn${soon}"><span class="dist">${fmtDist(t.km - u.km)}</span>${roundaboutText(t)}${atExit}${turnTarget(t)}</div>${small}</div>`;
+  return `<span class="turn-marker${soon}" aria-hidden="true">${turnIcon(t)}</span><div class="turn-lines"><div class="turn${soon}"><span class="dist">${fmtDist(t.km - u.km)}</span>${roundaboutText(t)}${atExit}${tx ? exitStepTarget(t, tx) : turnTarget(t)}</div>${small}</div>`;
 }
 
 // Second source of chargers in the Netherlands (NDW), for sites Open Charge Map doesn't have
@@ -8216,6 +8212,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.64", date: "2026-12-13", title: { en: "Exit names as on the sign", nl: "Afritnamen zoals op het bord", pt: "Nomes das saídas como na placa" },
+    items: { en: ["At a motorway exit the instruction shows the exit number with the exit's own name, as on the sign; the street you reach follows on the small line when it comes soon.", "The small line under the instruction only shows the next instruction when it follows within 1 km, no longer the next exit you drive past."],
+      nl: ["Bij een afrit toont de instructie het afritnummer met de naam van de afrit, zoals op het bord; de straat waar je uitkomt volgt op de kleine regel als die snel komt.", "De kleine regel onder de instructie toont alleen nog de volgende instructie als die binnen 1 km komt, niet meer de eerstvolgende afrit waar je langs rijdt."],
+      pt: ["Numa saída de autoestrada a instrução mostra o número com o nome da própria saída, como na placa; a rua onde chega aparece na linha pequena quando vem logo a seguir.", "A linha pequena por baixo da instrução só mostra a instrução seguinte quando vem a menos de 1 km, já não a próxima saída por onde passa."] } },
   { v: "0.63", date: "2026-12-06", title: { en: "One brand per Belgian site", nl: "Eén merk per Belgische locatie", pt: "Uma marca por local na Bélgica" },
     items: { en: ["A Belgian charger that Open Charge Map lists under an old brand no longer shows up as a second brand with the same chargers, when the real operator’s charger is already on the row (Parking Carrefour Burcht: Shell Recharge only, not Allego as well)."],
       nl: ["Een Belgische lader die in Open Charge Map onder een oud merk staat, verschijnt niet meer als tweede merk met dezelfde laadpunten als de lader van de echte exploitant al in de rij staat (Parking Carrefour Burcht: alleen Shell Recharge, niet ook Allego)."],
@@ -8518,7 +8518,7 @@ function helpHtml() {
   <p>Your destination is at the top, you are at the bottom, and the chargers are in between in the order you reach them. Each row shows the distance and driving time to the charger itself (beyond an exit or on the other side of the road, including the drive there and any turn-around) and its maximum power (<span class="kw">${BOLT}</span>).</p>
   <p>The main roads to your destination are on the line too, styled like that country's road signs, each with how far ahead it starts and how long it is (↕). The top shows the road you're on and the next two. Prefer fewer rows? Tap a road row, or in the brands button (top left) set <b>Main roads on the line</b> to <b>Changes only</b>: a road number then only shows where the road changes. Tap a road number on the line to bring the rows back.</p>
   <p>The <b>☰ menu</b> top left holds Change route and Help. Top right is how old the <b>charger status</b> is; tap it to update.</p>
-  <p>Your own row shows the <b>next turn</b>: a big arrow, the distance counting down and the road you turn onto. At a roundabout you see which exit to take. In the last 500 m the row pulses in the direction you turn. A smaller line under it shows the turn after it when that comes soon, or on a motorway the <b>next exit</b> on your side. A via point shows as a blue dot with its name. An instruction stays until you're past it.</p>
+  <p>Your own row shows the <b>next turn</b>: a big arrow, the distance counting down and the road you turn onto. At a roundabout you see which exit to take. In the last 500 m the row pulses in the direction you turn. A smaller line under it shows the turn after it, only when that comes within 1 km. At an exit you see its number with the exit's name, as on the sign. A via point shows as a blue dot with its name. An instruction stays until you're past it.</p>
   <p>Once you've <b>arrived</b>, the list shows the chargers within 15 km of your destination, the nearest at the bottom. Tap <b>Go</b> (or press and hold a charger and choose Plan route here) to drive to one.</p>
   <p>The bottom line shows a compass, the time of your last location update, and the road you're on with the nearest exit or town (for example A17 Zevenbergen), or on smaller roads the town and street.</p>
 

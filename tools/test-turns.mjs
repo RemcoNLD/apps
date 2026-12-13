@@ -628,6 +628,62 @@ await soft("exits 1 Dec", async () => {
   check("#h8mvg8: the A12 exit to the A.C. Verhoefweg is an exit; the keep left before it stays on the A12", rows.verhoef.left === "A12" && /Verhoefweg/.test(rows.verhoef.text) && rows.stay.km !== 9.72, JSON.stringify([rows.verhoef, rows.stay]));
 });
 
+// 12. Roundabouts and street names (0.65, Remco 13 Dec). De Rede in Houten, northbound as #f7fejw's return leg: the
+//     routing service says "keep left onto De Rede" 17.5 m before "enter the roundabout, 1st exit"; with the Worker's
+//     angle of the full geometry (over 20°) the app showed "keep left", then "0 m" the roundabout.
+await soft("roundabout approach", async () => {
+  const r = await page.evaluate(() => {
+    const lat0 = 52.02, lon0 = 5.14, dLon = 1 / (111.2 * Math.cos(52.02 * Math.PI / 180));
+    const base = { distanceKm: 2, coords: [[lon0, lat0], [lon0 + 2 * dLon, lat0]], km: [0, 2], min: [0, 3], roads: [], exits: [], borders: [] };
+    const row = (turns, km) => {
+      Object.assign(state, { stations: [], roadOverride: null, vias: [], route: { ...base, turns }, user: { km, min: 0, offKm: 0, acc: 10, at: Date.now() } });
+      const t = nextTurn(); const box = document.createElement("div"); box.innerHTML = turnRow();
+      return { km: t?.km, round: !!t?.round, text: box.querySelector(".turn")?.textContent || "", small: box.querySelector(".then")?.textContent || "", smallRound: !!box.querySelector(".then circle") };
+    };
+    const rede = [[0.3, 1, "De Rede", 0, 49, "", "De Staart"], [0.8, 12, "De Rede", 0, -24, "", "De Rede"], [0.818, 7, "De Rede", 1, 1, "r", "De Rede"], [1.6, 1, "Rondweg", 0, 56, "", "De Rede"]];
+    return {
+      before: row(rede, 0.5),
+      then: row(rede, 0.2),
+      // A keep that isn't followed by a roundabout stays an instruction.
+      fork: row([[0.8, 12, "De Rede", 0, -24, "", "De Rede"], [1.2, 1, "Rondweg", 0, 80, "", "De Rede"]], 0.4),
+    };
+  });
+  check("De Rede (13 Dec): the keep left 18 m before the roundabout isn't an instruction; the roundabout is next", r.before.km === 0.818 && r.before.round, JSON.stringify(r.before));
+  check("De Rede: after the right turn the small line shows the roundabout, not keep left", r.then.km === 0.3 && r.then.smallRound, JSON.stringify(r.then));
+  check("A keep left without a roundabout right after it is still shown", r.fork.km === 0.8, JSON.stringify(r.fork));
+});
+// Exit 17 of the A12 westbound with street names from the map (stubbed Overpass): the slip road (unnamed link), the
+// Europalaan, the Taludweg; a crossing street and a street 60 m beside the route must not count.
+await soft("street names", async () => {
+  const r = await page.evaluate(async () => {
+    const lat0 = 52.06, lon0 = 5.1, dLon = 1 / (111.32 * Math.cos(lat0 * Math.PI / 180)), dLat = 1 / 110.57;
+    const P = (km, offM = 0) => ({ lon: lon0 + km * dLon, lat: lat0 + offM / 1000 * dLat });
+    const route = { distanceKm: 4, coords: [[lon0, lat0], [lon0 + 4 * dLon, lat0]], km: [0, 4], min: [0, 4], borders: [],
+      roads: [{ ref: "A12", country: "NL", fromKm: 0, toKm: 1.05 }], exits: [[0.98, "17", "Utrecht-Kanaleneiland"]],
+      turns: [[1.0, 13, "A12", 0, 15, "", "A12"], [1.25, 12, "A12", 0, -20, "", "A12"], [3.0, 13, "A.C. Verhoefweg", 0, 10, "", "A12"], [3.4, 0, "Herman Heijermanshove", 0, -80, "", "Galecopperlaan"]] };
+    const way = (id, name, hw, pts) => ({ type: "way", id, tags: { name, highway: hw }, geometry: pts });
+    const asked = [];
+    const real = overpass;
+    overpass = async (q) => { asked.push(q); return { elements: [
+      way(1, "Dwarsweg", "residential", [P(1.4, -300), P(1.4, 300)]),
+      way(2, "Parallelweg", "residential", [P(1.2, 60), P(2.2, 60)]),
+      way(3, "Europalaan", "secondary", [P(1.55), P(2.4)]),
+      way(4, "Taludweg", "secondary", [P(2.4), P(3.05)]),
+      way(5, "A.C. Verhoefweg", "secondary", [P(3.0), P(3.4)]),
+    ] }; };
+    try {
+      Object.assign(state, { stations: [], roadOverride: null, vias: [], to: { label: "Nieuwegein", lon: lon0 + 4 * dLon, lat: lat0 }, route });
+      await streetsFromMap(route);
+    } finally { overpass = real; }
+    state.user = { km: 0.4, min: 0, offKm: 0, acc: 10, at: Date.now() };
+    const box = document.createElement("div"); box.innerHTML = turnRow();
+    return { streets: route.stepStreets, asked: asked.length, text: box.querySelector(".turn")?.textContent || "", small: box.querySelector(".then")?.textContent || "" };
+  });
+  check("Streets from the map: the fork on the slip road leads onto the Europalaan (not the crossing or the street beside)", r.streets?.[1] === "Europalaan", JSON.stringify(r.streets));
+  check("Streets from the map: one query for a short route", r.asked === 1, String(r.asked));
+  check("Exit 17 with the map's streets: \"17 Utrecht-Kanaleneiland\", then 250 m Europalaan", /17/.test(r.text) && /Kanaleneiland/.test(r.text) && /250 m/.test(r.small) && /Europalaan/.test(r.small) && !/Verhoef/.test(r.text + r.small), JSON.stringify(r));
+});
+
 await browser.close();
 const total = CASES.length + 2 + extra;
 console.log(failed ? `${failed} of ${total} failed` : `all ${total} passed`);

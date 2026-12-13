@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.64.1"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
+<meta name="app-version" content="0.65.0"><!-- THE version, 0.x.y: x = a feature (one per chat, raised at the start of the next chat), y = deploys while working on it. Shown on the apps page, the splash, the start screen and Help, and read by the app itself. Add user-facing changes to CHANGELOG. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -3728,6 +3728,7 @@ async function roadsFromMap() {
   const run = ++mapRun;
   mapBusy = true; renderDebug();
   try { await matchRoads(route, run); } finally { if (run === mapRun) { mapBusy = false; renderDebug(); } }
+  if (state.route === route && !route.stepStreets) streetsFromMap(route); // 0.65: after the roads, so one query at a time
 }
 async function matchRoads(route, run) {
   const { coords, km } = route;
@@ -3868,6 +3869,99 @@ async function matchRoads(route, run) {
   state.roadOverride = null;
   save();
   render();
+}
+
+// Street names for the instructions from the map (0.65, Remco 13 Dec: "Voeg de juiste straatnamen toe van de
+// routeinstructies"). The routing service names a slip road after the motorway ("keep left onto A12" 250 m down exit 17,
+// where you reach the Europalaan) and leaves some steps without a name. After the road numbers, one more Overpass query
+// (more for long routes, 80 boxes each): named roads in small boxes over the stretch after every step, up to the next
+// step (at most 2 km; a roundabout from its exit). The route line is then followed every 20 m from the step; the first
+// named road running the same way within 20 m (not a motorway: that's the road number's business) is the step's street.
+// route.stepStreets: {step index: name}; {} when the map had none. Only used where the routing service's own name is
+// empty or just a road number (stepStreet()); the instructions' logic (which steps show) keeps the routing service's names.
+const STREET_STEP_KM = 0.02, STREET_NEAR_M = 20, STREET_MAX_KM = 2;
+let streetRun = 0;
+async function streetsFromMap(route = state.route, tries = 0) {
+  if (!route?.turns?.length || !route.coords?.length || route.stepStreets) return;
+  const run = ++streetRun, turns = route.turns, total = route.distanceKm;
+  const ranges = [];
+  for (let i = 0; i < turns.length; i++) {
+    const [tk, type] = turns[i];
+    if (type === 10) continue;
+    const round = type === 7 || (turns[i][5] || "").includes("r");
+    const k0 = round ? roundExitKm(i) : tk;
+    const nextK = turns.slice(i + 1).find((x) => x[0] > k0 + 0.005)?.[0] ?? total;
+    const k1 = Math.min(total, Math.max(k0 + 0.1, Math.min(nextK, k0 + STREET_MAX_KM)));
+    if (k1 - k0 > 0.01) ranges.push({ i, k0, k1 });
+  }
+  if (!ranges.length) { route.stepStreets = {}; return; }
+  const boxes = new Set();
+  for (const r of ranges) for (let b0 = r.k0; b0 < r.k1; b0 += 0.5) {
+    const pts = [];
+    for (let k = b0; k <= Math.min(r.k1, b0 + 0.5) + 1e-9; k += 0.05) pts.push(pointAtKm(k));
+    const lats = pts.map((p) => p[1]), lons = pts.map((p) => p[0]), m = 0.0004;
+    boxes.add(`${(Math.min(...lats) - m).toFixed(5)},${(Math.min(...lons) - m).toFixed(5)},${(Math.max(...lats) + m).toFixed(5)},${(Math.max(...lons) + m).toFixed(5)}`);
+  }
+  const list = [...boxes], ways = new Map();
+  try {
+    for (let b = 0; b < list.length; b += 80) {
+      const q = `[out:json][timeout:20];(${list.slice(b, b + 80).map((x) => `way[highway~"^(trunk|primary|secondary|tertiary|unclassified|residential|living_street|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"][name](${x});`).join("")});out tags geom;`;
+      const data = await overpass(q);
+      if (run !== streetRun || state.route !== route) return;
+      for (const w of data.elements || []) if (w.geometry && w.tags?.name) ways.set(w.id, w);
+    }
+  } catch (e) {
+    if (run !== streetRun || state.route !== route) return;
+    if (tries < 2) setTimeout(() => streetsFromMap(route, tries + 1), tries ? 120000 : 30000);
+    return;
+  }
+  const lat0 = route.coords[0][1], kx = 111.32 * Math.cos(lat0 * Math.PI / 180), ky = 110.57;
+  const grid = new Map(), CELL = 0.1, cell = (x, y) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+  for (const w of ways.values()) {
+    const g = w.geometry;
+    for (let j = 0; j < g.length - 1; j++) {
+      const sg = { a: [g[j].lon * kx, g[j].lat * ky], b: [g[j + 1].lon * kx, g[j + 1].lat * ky], name: w.tags.name };
+      // Every cell the segment passes (steps of half a cell), so a long straight one is found along its length.
+      const len = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]), n = Math.max(1, Math.ceil(len / (CELL / 2)));
+      const keys = new Set();
+      for (let u = 0; u <= n; u++) keys.add(cell(sg.a[0] + (sg.b[0] - sg.a[0]) * u / n, sg.a[1] + (sg.b[1] - sg.a[1]) * u / n));
+      for (const key of keys) { if (!grid.has(key)) grid.set(key, []); grid.get(key).push(sg); }
+    }
+  }
+  const out = {};
+  for (const r of ranges) {
+    let prevName = null;
+    for (let k = r.k0 + 0.03; k < r.k1; k += STREET_STEP_KM) { // from 30 m on: at the step itself the road you leave is as near
+      const p = pointAtKm(k), q = pointAtKm(Math.min(total, k + 0.02));
+      const x = p[0] * kx, y = p[1] * ky, rb = Math.atan2(q[1] * ky - y, q[0] * kx - x);
+      let best = null;
+      const near = [];
+      for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) near.push(...(grid.get(`${Math.floor(x / CELL) + gx},${Math.floor(y / CELL) + gy}`) || []));
+      for (const sg of near) {
+        const dx = sg.b[0] - sg.a[0], dy = sg.b[1] - sg.a[1], len2 = dx * dx + dy * dy || 1e-12;
+        const t = Math.max(0, Math.min(1, ((x - sg.a[0]) * dx + (y - sg.a[1]) * dy) / len2));
+        const d = Math.hypot(sg.a[0] + t * dx - x, sg.a[1] + t * dy - y) * 1000;
+        if (d > STREET_NEAR_M || (best && d >= best.d)) continue;
+        let diff = Math.abs(Math.atan2(dy, dx) - rb) * 180 / Math.PI % 360;
+        if (diff > 180) diff = 360 - diff;
+        if (Math.min(diff, 180 - diff) > 30) continue; // a crossing street
+        best = { d, name: sg.name };
+      }
+      // A name counts when two samples in a row (40 m) agree: right after a fork the other branch is still close by.
+      if (best && (best.name === prevName || k + STREET_STEP_KM >= r.k1)) { out[r.i] = best.name; break; }
+      prevName = best?.name ?? null;
+    }
+  }
+  route.stepStreets = out;
+  if (state.route === route) { save(); render(); }
+}
+// A step's street for display: the routing service's name, unless it is empty or only a road number; then the map's.
+function stepStreet(i) {
+  const t = state.route?.turns?.[i];
+  if (!t) return "";
+  const own = t[2] || "", osm = state.route.stepStreets?.[i] || "";
+  const bare = !own.replace(/\b[ABNE] ?\d{1,3}[a-z]?\b/gi, "").replace(/[\s,;]/g, "");
+  return bare && osm ? osm : own;
 }
 
 // Landmarks for the location line ("A17 Zevenbergen"): named motorway exits on the route (in the
@@ -4112,25 +4206,36 @@ function exitTarget(t, left) {
   const road = turnParts().find((p) => p.ref !== left && p.fromKm >= t.km - 0.5 && p.fromKm <= t.km + 3);
   if (road) return { road };
   const turns = state.route.turns || [];
-  const names = [t.name];
+  const names = [t.name], streets = [stepStreet(t.i)];
   // 0.64.1: only the steps this one leads onto (not shown on their own: "continue", the slip road named after the
   // motorway), up to the next instruction. 13 Dec, exit 17 of the A12: the fork 250 m down the slip road read
   // "A.C. Verhoefweg", a street ~2 km on (past Europalaan and Taludweg) that belongs to a later instruction.
   for (let i = t.i + 1; i < turns.length && turns[i][0] - t.km <= 3; i++) {
     if (isViaStep(turns[i]) || turnShown(turnAt(i))) break;
-    names.push(turns[i][2] || "");
+    names.push(turns[i][2] || ""); streets.push(stepStreet(i));
   }
   for (const n of names) { const r = refIn(n); if (r && r !== left) return { ref: r }; }
-  const street = names.find((n) => n && !refIn(n));
+  // 0.65: streets from the map where the routing service named the slip road after the motorway (exit 17: Europalaan).
+  const street = streets.find((n) => n && !refIn(n));
   if (street) return { text: street };
   // The exit's name only for the step that takes the exit; on the slip road (a fork after it) rather nothing.
   const x = motorwayLeft(t) ? exitAt(t.km) : null;
   return x?.[2] ? { text: x[2] } : null;
 }
+// A keep step whose next step, within ROUND_APPROACH_KM, enters a roundabout (0.65).
+const ROUND_APPROACH_KM = 0.08;
+function intoRoundabout(t) {
+  const turns = state.route?.turns || [], n = turns[t.i + 1];
+  return !!n && n[0] - t.km <= ROUND_APPROACH_KM && (n[1] === 7 || (n[5] || "").includes("r"));
+}
 function turnShown(t) {
   if (t.via) return !t.via.auto; // a picked route option's hidden via: nothing to say there
   if ((t.type === 6 || [4, 5, 12, 13].includes(t.type)) && leavesMotorway(t)) return true;
   if (t.type === 6 || t.type === 8 || t.type === 11) return false;
+  // 0.65 (Remco 13 Dec, De Rede in Houten: "eerst links aanhouden en daarna na 0 m rechtdoor over de rotonde"): a keep
+  // left/right right before a roundabout is the lane that leads into it, where the road widens for the roundabout. The
+  // roundabout's own instruction says it all; the keep showed as its own instruction ("0 m" to the roundabout).
+  if ([4, 5, 12, 13].includes(t.type) && intoRoundabout(t)) return false;
   if (t.round || t.type === 9 || t.type === 10) return true;
   // On an exit's slip road a keep left/right picks the lanes for where you're going (0.48: the fork
   // after the A27 exit at Nieuwegein went unmentioned because the slip road is named A27 too).
@@ -4288,7 +4393,9 @@ function turnTarget(t) {
   const ref = refIn(t.name);
   if (ref) return roadBadge(ref, countryAt(t.km, t.km));
   // An unnamed slip road: name the road it leads to, if that comes right after.
-  const name = t.name || (t.next && t.next[0] - t.km < 2 ? t.next[2] : "");
+  // 0.65: the map's street where the routing service gave none (or only a road number, which got no badge above).
+  const street = t.i != null ? stepStreet(t.i) : t.name;
+  const name = (street && !refIn(street) ? street : t.name) || (t.next && t.next[0] - t.km < 2 ? t.next[2] : "");
   return name ? `<span class="turn-txt">${esc(name)}</span>` : "";
 }
 // For a roundabout: which exit, or "straight on" when the routing service didn't count them.
@@ -8081,6 +8188,7 @@ function restore() {
     $("sim").checked = !!saved.sim;
     startDriving();
     if (!state.route.mapRoads) roadsFromMap();
+    else if (!state.route.stepStreets) streetsFromMap();
     refreshStatus();
   } catch (_) { localStorage.removeItem(STORE_KEY); }
 }
@@ -8219,6 +8327,10 @@ $("introNext").addEventListener("click", () => {
 // One entry per feature version (0.x), newest first; the y of 0.x.y is never shown here: fixes made
 // while working on a feature go into its entry. Rebuilt from the git history on 17 Nov 2026 (0.1 = first version). Texts for the person using the app, in English, Dutch and Portuguese (pt-PT).
 const CHANGELOG = [
+  { v: "0.65", date: "2026-12-13", title: { en: "Street names and roundabouts", nl: "Straatnamen en rotondes", pt: "Nomes das ruas e rotundas" },
+    items: { en: ["Instructions name the street from the map where the route only gave a road number or nothing, such as the street at the end of a slip road.", "Just before a roundabout there's no separate keep left or keep right any more: the roundabout's own instruction is enough."],
+      nl: ["Instructies noemen de straat volgens de kaart waar de route alleen een wegnummer of niets gaf, zoals de straat aan het eind van een afrit.", "Vlak voor een rotonde komt er geen apart links of rechts aanhouden meer: de instructie van de rotonde zelf is genoeg."],
+      pt: ["As instruções indicam a rua segundo o mapa quando a rota só dava um número de estrada ou nada, como a rua no fim de uma saída.", "Mesmo antes de uma rotunda já não aparece um manter à esquerda ou à direita à parte: basta a instrução da própria rotunda."] } },
   { v: "0.64", date: "2026-12-13", title: { en: "Exit names as on the sign", nl: "Afritnamen zoals op het bord", pt: "Nomes das saídas como na placa" },
     items: { en: ["At a motorway exit the instruction shows the exit number with the exit's own name, as on the sign; the street you reach follows on the small line when it comes soon. A street further on is no longer named at the exit.", "The small line under the instruction only shows the next instruction when it follows within 1 km, no longer the next exit you drive past."],
       nl: ["Bij een afrit toont de instructie het afritnummer met de naam van de afrit, zoals op het bord; de straat waar je uitkomt volgt op de kleine regel als die snel komt. Een straat verderop wordt niet meer bij de afrit genoemd.", "De kleine regel onder de instructie toont alleen nog de volgende instructie als die binnen 1 km komt, niet meer de eerstvolgende afrit waar je langs rijdt."],

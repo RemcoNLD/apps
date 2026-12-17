@@ -45,6 +45,9 @@ const min = 60000, h = 60 * min, h_ = h;
 const env = { ADMIN_TOKEN: "pw", ACCESS_SECRET: "s", USAGE: fakeKv(), DB: fakeD1(), GH_APP_ID: "5812399" };
 env.USAGE.m.set("settings", JSON.stringify({ paidUntil: "2026-12-31" }));
 const sql = (q, ...a) => env.DB.db.prepare(q).run(...a);
+// Worker 0.41.0: watchdog / timer / alerts-log live in D1 (kv_store) once written; read there first, then KV.
+const store = { get(k) { try { const r = env.DB.db.prepare("SELECT body FROM kv_store WHERE key = ?").get(k); if (r) return r.body; } catch (_) {} return env.USAGE.m.has(k) ? env.USAGE.m.get(k) : undefined; },
+  has(k) { return store.get(k) !== undefined; }, delete(k) { try { env.DB.db.prepare("DELETE FROM kv_store WHERE key = ?").run(k); } catch (_) {} env.USAGE.m.delete(k); } };
 for (const q of ["CREATE TABLE occ_state (key TEXT PRIMARY KEY, body TEXT NOT NULL)", "CREATE TABLE live (cc TEXT PRIMARY KEY, body TEXT NOT NULL, at TEXT)",
   "CREATE TABLE files (name TEXT PRIMARY KEY, body TEXT NOT NULL, at TEXT, runner TEXT, info TEXT)", "CREATE TABLE occ_log (day TEXT NOT NULL, t TEXT NOT NULL, line TEXT NOT NULL, PRIMARY KEY (day, t))",
   "CREATE TABLE err_log (at TEXT NOT NULL, ray TEXT NOT NULL, kind TEXT, path TEXT, status INTEGER, msg TEXT, detail TEXT, app TEXT, dev TEXT, user TEXT, PRIMARY KEY (at, ray))"]) sql(q);
@@ -164,10 +167,10 @@ check("GitHub fallback (0.30): ready when the App reaches the workflow, even wit
   env.USAGE.m.set("alerts", JSON.stringify({ defaults: { general: { quietOn: false } } }));
   hbAt(3);
   let h = await W.watchdog(env, "test", now);
-  check("watchdog: heartbeat 3 min old → healthy, no push, nothing written", h.ok && !P.length && !env.USAGE.m.has("watchdog"), JSON.stringify(h));
+  check("watchdog: heartbeat 3 min old → healthy, no push, nothing written", h.ok && !P.length && !store.has("watchdog"), JSON.stringify(h));
   hbAt(35);
   h = await W.watchdog(env, "a request (/status)", now);
-  const w1 = JSON.parse(env.USAGE.m.get("watchdog") || "null");
+  const w1 = JSON.parse(store.get("watchdog") || "null");
   check("watchdog: 35 min old → push 'scheduled jobs stopped' naming who saw it; KV watchdog written", !h.ok && P.length === 1 && /stopped/.test(P[0].title) && /a request \(\/status\)/.test(P[0].body) && /Open Claude/.test(P[0].body) && w1?.sentAt, JSON.stringify(P[0]));
   await W.watchdog(env, "test", now + 30 * min);
   check("watchdog: no second push within 2 h", P.length === 1);
@@ -175,10 +178,10 @@ check("GitHub fallback (0.30): ready when the App reaches the workflow, even wit
   check("watchdog: a reminder after 2 h ('still stopped')", P.length === 2 && /still stopped/.test(P[1].title), JSON.stringify(P[1]));
   hbAt(1);
   await W.watchdog(env, "test", now);
-  check("watchdog: back → push 'running again', KV cleared", P.length === 3 && /running again/.test(P[2].title) && env.USAGE.m.get("watchdog") === "null", JSON.stringify(P[2]));
+  check("watchdog: back → push 'running again', KV cleared", P.length === 3 && /running again/.test(P[2].title) && store.get("watchdog") === "null", JSON.stringify(P[2]));
   // quiet hours hold it back
   env.USAGE.m.set("alerts", JSON.stringify({ defaults: { general: { quietOn: true, quietFrom: 0, quietTo: 23 } } }));
-  env.USAGE.m.delete("watchdog");
+  store.delete("watchdog");
   hbAt(40);
   const quietAt = Date.UTC(2026, 11, 2, 11, 0); // 12:00 Dutch time, inside 00-23
   st("hb:cloudflare", { at: iso(quietAt - 40 * min), readings: 1 });
@@ -218,7 +221,7 @@ check("GitHub fallback (0.30): ready when the App reaches the workflow, even wit
   const gw = P.filter((x) => x.tag === "ghwake");
   check("wakeFallback: one push 'GitHub fallback started', none on the next start within the hour", gw.length === 1 && /GitHub fallback started/.test(gw[0].title), JSON.stringify(gw));
   hbAt(3);
-  env.USAGE.m.delete("watchdog");
+  store.delete("watchdog");
   delete globalThis.__pushes;
 }
 

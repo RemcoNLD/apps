@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="0.16.4"><!-- shown on the apps page; raise with each change -->
+<meta name="app-version" content="0.16.5"><!-- shown on the apps page; raise with each change -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Usage · EVailability</title>
@@ -335,6 +335,8 @@ const LABELS = {
   "PAN FR": "transport.data.gouv.fr (old whole-file read, debug only)", "FR live": "France live (snapshot from the GitHub job)", "Belgium last known": "Belgium last known (KV)", "PAN FR index": "France index (GitHub Pages)",
   "PT live": "Portugal live (snapshot from the GitHub job)", "PT index": "Portugal index (GitHub Pages)",
   "Worker requests": "Worker requests", "KV reads": "KV reads", "KV writes": "KV writes", "Logo fetch": "Brand logos",
+  // 0.16.5 (Worker 0.41.0): the usage tally and the timer/alert state live in D1; the GitHub fallback's D1 rows aren't counted here.
+  "D1 writes": "D1 writes (Worker's own)", "D1 reads": "D1 reads (Worker's own)", "KV writes skipped": "KV writes skipped (limit reached)",
 };
 // Counters that belong together, in one place, for "Today" and "Last 7 days" alike (0.8.0): first what
 // works everywhere, then per country (live status, index loads and extra chargers side by side), then
@@ -706,8 +708,9 @@ function render(d) {
       `<div class="small muted">This billing period (${esc(shortDate(per.from))} to ${esc(shortDate(per.to))}) against what's included per month:</div>${rows}`,
       "Workers Paid ($5 a month): no daily limits. Included per billing period: 10 million requests, 10 million KV reads, 1 million KV writes and 30 million ms of CPU time (not counted here). Going over is billed, not blocked: $0.30 per extra million requests, $0.50 per million KV reads, $5 per million KV writes, $0.02 per million CPU ms. After the paid-until date this card returns to the free plan's daily limits.");
   } else {
-    html += group("Cloudflare", ["Worker requests", "KV reads", "KV writes"].map((k) => line(k)).join(""),
-      "Free plan. Over a limit, further calls of that kind fail until the reset at 00:00 UTC (01:00 Dutch time in winter, 02:00 in summer).");
+    html += group("Cloudflare", ["Worker requests", "KV reads", "KV writes"].map((k) => line(k)).join("")
+      + ["KV writes skipped", "D1 writes", "D1 reads"].filter((k) => calls[k]).map((k) => line(k)).join(""),
+      "Free plan. Over a limit, further calls of that kind fail until the reset at 00:00 UTC (01:00 Dutch time in winter, 02:00 in summer). Since Worker 0.41.0 the usage tally, timer, watchdog, alert log, route-service health and Belgium last known are kept in D1 (100,000 rows written a day on Free, shared with the occupancy job, which writes about half of that and isn't counted here); KV keeps the caches and settings. After KV's limit is reached the Worker skips further KV writes until 00:00 UTC (KV writes skipped).");
   }
 
   // OpenRouteService: its own quota per service, with the Worker's count of calls beside it.
@@ -786,7 +789,7 @@ function render(d) {
     // that counted something this week.
     const counted = new Set(keys.filter((k) => total(k) > 0));
     const wkGroups = [
-      { title: "Cloudflare", items: [["Worker requests"], ["KV reads"], ["KV writes"]] },
+      { title: "Cloudflare", items: [["Worker requests"], ["KV reads"], ["KV writes"], ["KV writes skipped"], ["D1 writes"], ["D1 reads"]] },
       { title: "OpenRouteService", items: [["Routing", "Routes"], ["Matrix", "Detours (matrix)"], ["Geocoder", "Place search & names"], ["Route from cache", "Routes from cache"]] },
       ...COUNTER_GROUPS,
     ];

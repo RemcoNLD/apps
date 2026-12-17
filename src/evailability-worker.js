@@ -6,6 +6,7 @@
 // (tools/occ-fallback.py: GitHub, then the Synology), writing the same D1 rows through Cloudflare's D1 API.
 import { runOccupancy, occTileFromDb, occLogText, occStatus, OCC_RUNNERS, d1Retry } from "./occ-job.js";
 import { runLive, liveGet } from "./live-job.js";
+import { inD1, d1Get, d1Put, d1Prune, kvFull, markKvFull, kvLimitError } from "./kv-store.js";
 import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } from "./files-job.js";
 //
 // Endpoints
@@ -99,7 +100,7 @@ import { runFiles, filesStatus, fileGet, FILE_JOBS, FILES_LOCK_MIN, jobLateH } f
 //   OCM_IONITY_OPERATOR_ID   only needed if the automatic lookup fails (now also on the usage page, Settings)
 
 // Bumped with each change to this file, shown in the app's debug line.
-const WORKER_VERSION = "0.40.2"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
+const WORKER_VERSION = "0.41.0"; // 0.x.y like the app: x = feature (per chat), y = deploys while working on it
 const ORS_BASE = "https://api.heigit.org/openrouteservice/v2";
 const PELIAS_BASE = "https://api.heigit.org/pelias/v1";
 const OCM_BASE = "https://api.openchargemap.io/v3";
@@ -285,7 +286,28 @@ function countCall(source, n = 1) {
   if (SLOT_SOURCES.has(source)) { const c = slotOf().c; c[source] = (c[source] || 0) + n; }
 }
 // Every KV read counts against the free plan's 100,000 a day, so it's counted like a call.
-function kvGet(env, key) { countCall("KV reads"); return env.USAGE.get(key); }
+function kvGetRaw(env, key) { countCall("KV reads"); return env.USAGE.get(key); }
+// 0.41.0: the busiest keys (usage tally, timer, watchdog, alerts-log, health, be-last) live in D1 (src/kv-store.js);
+// a D1 miss reads KV, where the value was kept before 0.41.0.
+async function kvGet(env, key) {
+  if (inD1(env, key)) {
+    try { countCall("D1 reads"); const v = await d1Get(env.DB, key); if (v != null) return v; }
+    catch (e) { console.log("D1 store read failed", key, e.message); }
+  }
+  return kvGetRaw(env, key);
+}
+// Every write goes through here: D1 for the keys above, else KV. Counts itself ("D1 writes" / "KV writes").
+// After KV refused a put for its daily limit, KV puts are skipped until 00:00 UTC (throws, so callers that already
+// catch go on as before; nothing is lost but a cache entry or a tally the next save carries again).
+async function kvPut(env, key, value, opts) {
+  if (inD1(env, key)) {
+    try { await d1Put(env.DB, key, value); countCall("D1 writes"); return; }
+    catch (e) { console.log("D1 store write failed, trying KV", key, e.message); }
+  }
+  if (kvFull()) { countCall("KV writes skipped"); throw new Error("KV daily write limit reached; skipped until 00:00 UTC"); }
+  try { await env.USAGE.put(key, value, opts); countCall("KV writes"); }
+  catch (e) { if (kvLimitError(e)) markKvFull(); throw e; }
+}
 
 function orsService(url) {
   const m = String(url).match(/\/v2\/(directions|matrix|isochrones)|\/pelias\/v1\/(search|reverse|autocomplete)/);
@@ -331,9 +353,13 @@ async function flushUsage(env, force = false) {
   mergeQos(rec.qos, qos);
   rec.slots = mergeSlots(rec.slots || {}, slots);
   rec.orsHeaders = { ...(rec.orsHeaders || {}), ...usage.orsHeaders };
-  rec.calls["KV writes"] = (rec.calls["KV writes"] || 0) + 1;
+  // 0.41.0: the tally's own write is counted in the record it writes (kvPut counts it again for the next save,
+  // so it is taken back below once the save worked).
+  const own = inD1(env, `usage:${day}`) ? "D1 writes" : "KV writes";
+  rec.calls[own] = (rec.calls[own] || 0) + 1;
   try {
-    await env.USAGE.put(`usage:${day}`, JSON.stringify(rec), { expirationTtl: 40 * 24 * 3600 });
+    await kvPut(env, `usage:${day}`, JSON.stringify(rec), { expirationTtl: 40 * 24 * 3600 });
+    if (usage.pending[own] > 0 && !--usage.pending[own]) delete usage.pending[own];
   } catch (e) {
     // Put the counts back so they're not lost.
     for (const [k, n] of Object.entries(pending)) countCall(k, n);
@@ -447,8 +473,7 @@ async function handleSettings(request, env) {
       if (d.key === "frGapMin") next.frGapPlan = isPaid(env) ? "paid" : "free"; // the plan it was entered under
     }
     if (given.frGapMin === null || given.frGapMin === "") delete next.frGapPlan;
-    await env.USAGE.put("settings", JSON.stringify(next));
-    countCall("KV writes");
+    await kvPut(env, "settings", JSON.stringify(next));
     memoSet("settings", next, 60 * 1000);
   }
   const { values, saved } = await loadSettings(env);
@@ -1028,7 +1053,7 @@ async function brandOperators(env) {
       countries: Object.fromEntries((data.Countries || []).map((c) => [c.ID, c.ISOCode])),
     };
     if (env.USAGE && ref.ops.length) {
-      try { await env.USAGE.put("ocm-ref-v2", JSON.stringify(ref), { expirationTtl: 7 * 24 * 3600 }); countCall("KV writes"); } catch (_) {}
+      try { await kvPut(env, "ocm-ref-v2", JSON.stringify(ref), { expirationTtl: 7 * 24 * 3600 }); } catch (_) {}
     }
   }
   const ops = ref.ops;
@@ -1137,7 +1162,7 @@ async function sitesInBox(env, box, brands = ["ionity"]) {
   const list = [...seen.values()];
   memoSet(key, list, 60 * 60 * 1000);
   if (env.USAGE) {
-    try { await env.USAGE.put(key, JSON.stringify(list), { expirationTtl: 24 * 3600 }); countCall("KV writes"); } catch (_) {}
+    try { await kvPut(env, key, JSON.stringify(list), { expirationTtl: 24 * 3600 }); } catch (_) {}
   }
   return list;
 }
@@ -2124,8 +2149,8 @@ async function beRemember(env, r) {
   const keep = Date.now() - BE_LAST_KEEP_MS;
   for (const [k, v] of Object.entries(data)) if (!(Date.parse(v?.[1]) > keep)) delete data[k];
   try {
-    await env.USAGE.put(BE_LAST_KEY, JSON.stringify(data));
-    countCall("KV writes"); countCall("Belgium last known");
+    await kvPut(env, BE_LAST_KEY, JSON.stringify(data));
+    countCall("Belgium last known");
     beLastState = { at: Date.now(), data };
   } catch (e) { console.log("Belgium last known: write failed", e.message); }
 }
@@ -2321,7 +2346,7 @@ async function observe(env, id, nowState) {
     };
     h = next;
     if (env.USAGE) {
-      try { await env.USAGE.put(key, JSON.stringify(h), { expirationTtl: 2 * 24 * 3600 }); countCall("KV writes"); } catch (_) {}
+      try { await kvPut(env, key, JSON.stringify(h), { expirationTtl: 2 * 24 * 3600 }); } catch (_) {}
     }
   }
   memoSet(key, h, 24 * 3600 * 1000);
@@ -2588,12 +2613,11 @@ async function handlePlan(request, env) {
     const id = debugRouteId();
     const raw = rawRoute.get(route) || null;
     try {
-      await env.USAGE.put(`debugroute:${id}`, JSON.stringify({
+      await kvPut(env, `debugroute:${id}`, JSON.stringify({
         id, at: result.generatedAt, worker: WORKER_VERSION,
         request: body, ors: raw ? { points: raw.points, answer: raw.data } : { cached: "raw answer no longer kept (route came from the Worker's cache)" },
         app: result,
       }), { expirationTtl: DEBUG_ROUTE_TTL_S, metadata: debugRouteMeta(body, result, WHO_OF.get(request)) });
-      countCall("KV writes");
       result.debugId = id;
     } catch (e) { result.debugError = `Couldn't store the routing result: ${e.message}`; }
   }
@@ -2678,7 +2702,7 @@ async function ndwTile(env, key) {
   const out = { sites };
   memoSet(memoKey, out, 60 * 60 * 1000);
   if (env.USAGE) {
-    try { await env.USAGE.put(memoKey, JSON.stringify(out), { expirationTtl: 24 * 3600 }); countCall("KV writes"); } catch (_) {}
+    try { await kvPut(env, memoKey, JSON.stringify(out), { expirationTtl: 24 * 3600 }); } catch (_) {}
   }
   return out;
 }
@@ -3308,7 +3332,7 @@ async function handlePlaces(request, env) {
       memoSet(placeKey(x), res, (ok ? 24 : 0.25) * 3600 * 1000);
       // Not kept when the service-area lookup failed: tried again later.
       if (env.USAGE && ok && (res.area || res.town)) {
-        try { await env.USAGE.put(placeKey(x), JSON.stringify(res), { expirationTtl: 30 * 24 * 3600 }); countCall("KV writes"); } catch (_) {}
+        try { await kvPut(env, placeKey(x), JSON.stringify(res), { expirationTtl: 30 * 24 * 3600 }); } catch (_) {}
       }
     }
   }
@@ -3348,7 +3372,7 @@ async function handleMotorways(request, env) {
         const km = best <= MOTORWAY_NEAR_M / 1000 ? Math.round(best * 100) / 100 : null;
         near[x.id] = km;
         memoSet(motorwayKey(x), km, 24 * 3600 * 1000);
-        if (env.USAGE) { try { await env.USAGE.put(motorwayKey(x), JSON.stringify({ km }), { expirationTtl: 30 * 24 * 3600 }); countCall("KV writes"); } catch (_) {} }
+        if (env.USAGE) { try { await kvPut(env, motorwayKey(x), JSON.stringify({ km }), { expirationTtl: 30 * 24 * 3600 }); } catch (_) {} }
       }
     }
   }
@@ -3529,7 +3553,7 @@ async function handleLogo(request, env, key) {
     rec = icon ? { type: icon.type, b64: toB64(icon.buf), from: icon.from } : { none: true };
     if (env.USAGE) {
       // A miss is kept a day only, so a site that was down gets another chance.
-      try { await env.USAGE.put(`logo:${key}`, JSON.stringify(rec), { expirationTtl: rec.none ? 24 * 3600 : LOGO_TTL_S }); countCall("KV writes"); } catch (_) {}
+      try { await kvPut(env, `logo:${key}`, JSON.stringify(rec), { expirationTtl: rec.none ? 24 * 3600 : LOGO_TTL_S }); } catch (_) {}
     }
   }
   memoSet(`logo:${key}`, rec, 3600 * 1000);
@@ -3746,8 +3770,7 @@ async function loadUsers(env, fresh = false) {
 }
 async function saveUsers(env, list) {
   if (!env.USAGE) throw new HttpError(503, "No KV store bound");
-  await env.USAGE.put("users", JSON.stringify(list));
-  countCall("KV writes");
+  await kvPut(env, "users", JSON.stringify(list));
   memoSet("users", list, 60 * 1000);
 }
 const userId = () => [...crypto.getRandomValues(new Uint8Array(5))].map((x) => "23456789abcdefghjkmnpqrstuvwxyz"[x % 31]).join("");
@@ -3829,8 +3852,7 @@ async function handleUsers(request, env) {
       if (!body.pub || !body.wrapped) throw new HttpError(400, "pub and wrapped needed");
       const had = await kvGet(env, "crypt");
       if (had && !body.replace) throw new HttpError(409, "Email encryption is already set up");
-      await env.USAGE.put("crypt", JSON.stringify({ pub: body.pub, wrapped: body.wrapped, at: now }));
-      countCall("KV writes");
+      await kvPut(env, "crypt", JSON.stringify({ pub: body.pub, wrapped: body.wrapped, at: now }));
       return json(request, { ok: true });
     } else if (body.action === "rename") {
       user = find();
@@ -3906,8 +3928,8 @@ async function noteRouteHealth(env, ok) {
   if (!next) return;
   const nh = { ...h, ors: next };
   memoSet("health", nh, 30 * 1000);
-  await env.USAGE.put("health", JSON.stringify(nh));
-  countCall("KV writes");
+  // 0.41.0: never let a refused write fail the request that noticed the trouble (D1 now, KV as the fallback)
+  try { await kvPut(env, "health", JSON.stringify(nh)); } catch (e) { console.log("Health save failed", e.message); }
 }
 async function handleServiceStatus(request, env) {
   const notices = [];
@@ -3957,8 +3979,7 @@ async function loadRequests(env) {
 async function saveRequests(env, list) {
   const cut = Date.now() - 90 * 86400000; // done requests older than 90 days go
   list = list.filter((r) => r.status === "pending" || Date.parse(r.at) > cut).slice(-300);
-  await env.USAGE.put("requests", JSON.stringify(list));
-  countCall("KV writes");
+  await kvPut(env, "requests", JSON.stringify(list));
   return list;
 }
 async function encryptEmail(env, email) {
@@ -4043,8 +4064,7 @@ async function loadMessages(env) { try { return JSON.parse((await kvGet(env, "me
 async function saveMessages(env, list) {
   const cut = Date.now() - 90 * 86400000;
   list = list.filter((m) => !m.done || Date.parse(m.at) > cut).slice(-200);
-  await env.USAGE.put("messages", JSON.stringify(list));
-  countCall("KV writes");
+  await kvPut(env, "messages", JSON.stringify(list));
 }
 async function encryptText(env, text) {
   const crypt = JSON.parse((await kvGet(env, "crypt")) || "null");
@@ -4607,7 +4627,7 @@ async function loadTimer(env) {
   try { return JSON.parse((await kvGet(env, "timer")) || "{}"); } catch (_) { return {}; }
 }
 async function saveTimer(env, state) {
-  try { await env.USAGE.put("timer", JSON.stringify(state)); countCall("KV writes"); } catch (e) { console.log("Timer save failed", e.message); }
+  try { await kvPut(env, "timer", JSON.stringify(state)); } catch (e) { console.log("Timer save failed", e.message); }
 }
 // One job's outcome into the state; true if it's worth saving (became OK or failed, or a different error).
 function noteJob(state, job, ok, msg) {
@@ -4796,7 +4816,7 @@ async function watchdog(env, source, at = Date.now()) {
   const h = await jobsHealth(env, at);
   let w = null;
   try { w = JSON.parse((await kvGet(env, "watchdog")) || "null"); } catch (_) {}
-  const put = async (v) => { try { await env.USAGE.put("watchdog", JSON.stringify(v)); countCall("KV writes"); } catch (e) { console.log("watchdog save", e.message); } };
+  const put = async (v) => { try { await kvPut(env, "watchdog", JSON.stringify(v)); } catch (e) { console.log("watchdog save", e.message); } };
   if (h.ok) {
     if (w?.sentAt) {
       await notifyAdmin(env, { title: "EVailability: scheduled jobs running again", body: `The last run was ${localWhen(Date.parse(h.last), at)}; the runs had stopped ${localWhen(Date.parse(w.since), at)}. Seen by ${source}.`, tag: "watchdog" }).catch(() => {});
@@ -5273,7 +5293,7 @@ async function runAlerts(env, now, timerState, budget = 5) {
   return msgs;
 }
 async function saveAlertLog(env, log) {
-  try { await env.USAGE.put("alerts-log", JSON.stringify(log)); countCall("KV writes"); } catch (e) { console.log("Alerts save failed", e.message); }
+  try { await kvPut(env, "alerts-log", JSON.stringify(log)); } catch (e) { console.log("Alerts save failed", e.message); }
 }
 // The usage page: GET rules, targets with their current state, open incidents and the log; POST changes.
 async function handleAlerts(request, env) {
@@ -5291,7 +5311,7 @@ async function handleAlerts(request, env) {
         if (body.rule) cfg.rules[body.key] = cleanRule(alertKind(body.key), body.rule);
         else delete cfg.rules[body.key];
       }
-      await env.USAGE.put("alerts", JSON.stringify(cfg)); countCall("KV writes");
+      await kvPut(env, "alerts", JSON.stringify(cfg));
       memoSet("alerts", cfg, 60 * 1000);
     } else if (["ack", "unack", "resolve"].includes(body.action)) {
       const log = await loadAlertLog(env);
@@ -5372,7 +5392,7 @@ async function pushVapid(env, make = false) {
     const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
     const pub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
     v = { pub: b64urlAny(pub), jwk: await crypto.subtle.exportKey("jwk", kp.privateKey), made: new Date().toISOString() };
-    await env.USAGE.put("push-vapid", JSON.stringify(v)); countCall("KV writes");
+    await kvPut(env, "push-vapid", JSON.stringify(v));
     memoSet("push-vapid", v, 10 * 60 * 1000);
   }
   return v;
@@ -5381,7 +5401,7 @@ async function pushSubs(env) {
   try { return JSON.parse((await kvGet(env, "push-subs")) || "[]"); } catch (_) { return []; }
 }
 async function savePushSubs(env, subs) {
-  await env.USAGE.put("push-subs", JSON.stringify(subs)); countCall("KV writes");
+  await kvPut(env, "push-subs", JSON.stringify(subs));
 }
 async function vapidHeader(v, endpoint) {
   const key = await crypto.subtle.importKey("jwk", v.jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
@@ -5650,6 +5670,8 @@ export default {
     if (event.cron === FILES_CRON) {
       ctx.waitUntil(filesTick(env, event.scheduledTime).catch((e) => logError(env, { kind: "cron", path: "files", msg: e?.message || String(e), detail: e?.stack })));
       ctx.waitUntil(loadSettings(env).then(() => watchdog(env, "the hourly cron", event.scheduledTime)).catch((e) => console.log("watchdog", e.message)));
+      // 0.41.0: usage days in D1 are kept 40 days, like their KV expiry was (once a day, at 03:47 UTC).
+      if (env.DB && new Date(event.scheduledTime).getUTCHours() === 3) ctx.waitUntil(d1Prune(env.DB, 40, event.scheduledTime).then((n) => n && console.log("Pruned usage days", n)).catch((e) => console.log("D1 prune", e.message)));
       return;
     }
     ctx.waitUntil(runTimer(env, event.scheduledTime).catch((e) => logError(env, { kind: "cron", path: "timer", msg: e?.message || String(e), detail: e?.stack })));

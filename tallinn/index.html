@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#12324a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Tallinn te voet</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1a26);--ink:light-dark(#10202c,#eef3f7);--mute:light-dark(#5b6b77,#9fb0bd);--sea:#12324a;--roof:#c8452c;--line:light-dark(#e3e8ec,#1d3446);--card:light-dark(#f3f6f8,#102434)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+h1,h2,h3{font-family:Archivo,system-ui,sans-serif;line-height:1.1;margin:0}
+button,a.btn{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--roof);outline-offset:2px}
+header{background:var(--sea);color:#fff;padding:calc(env(safe-area-inset-top) + 8px) 12px 0}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.top h1{font-size:20px;flex:1}
+.tabs{display:flex;gap:6px}
+.tabs button{flex:1;border:0;border-radius:10px 10px 0 0;padding:8px 10px;min-height:44px;background:#1d4766;color:#dce7ef;text-align:start;font-size:13px}
+.tabs button b{display:block;font-family:Archivo;font-size:15px}
+.tabs button[aria-selected=true]{background:var(--bg);color:var(--ink)}
+#map{flex:1 1 55%;min-height:240px;background:#dde6ec}
+.sheet{flex:1 1 45%;overflow-y:auto;padding:12px 12px calc(env(safe-area-inset-bottom) + 16px);border-top:1px solid var(--line)}
+.next{background:var(--roof);color:#fff;border-radius:14px;padding:12px 14px;display:grid;gap:8px}
+.next small{font-size:13px;opacity:.92}
+.next h2{font-size:22px}
+.next .info{font-size:14px;font-weight:600}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 14px;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px;border:0}
+.next .btn{background:#fff;color:#7a2414}
+.next .btn.alt{background:transparent;color:#fff;border:2px solid #fff}
+.prog{display:flex;align-items:center;gap:10px;margin:12px 0 4px;font-size:13px;color:var(--mute)}
+.bar{flex:1;height:8px;border-radius:9px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--roof);width:0}
+ol{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
+li.done{opacity:.55}li.cur{box-shadow:0 0 0 2px var(--roof) inset;border-color:var(--roof)}
+.chk{width:44px;height:44px;border-radius:50%;border:2px solid var(--roof);background:transparent;color:var(--roof);font-family:Archivo;font-weight:800;font-size:16px;display:grid;place-items:center;padding:0}
+li.done .chk{background:var(--roof);color:#fff}
+li h3{font-size:17px}
+.meta{font-size:12px;color:var(--mute);margin:2px 0 4px}
+li p{margin:0 0 6px;font-size:14px}
+.links{display:flex;flex-wrap:wrap;gap:6px}
+.links .btn{background:var(--card);border:1px solid var(--line);color:var(--ink);min-height:40px;font-size:13px}
+.tag{display:inline-block;font-size:11px;padding:0 7px;border-radius:9px;border:1px solid var(--line);margin-inline-end:4px}
+.note{margin:14px 0 4px;padding:12px;border-radius:12px;background:var(--card);font-size:13px}
+.note ul{margin:4px 0 0;padding-inline-start:18px}
+.reset{margin:10px 0;background:transparent;border:1px solid var(--line);color:var(--mute);border-radius:999px;min-height:44px;padding:0 14px}
+.fab{position:absolute;z-index:500;right:10px;display:grid;gap:8px}
+.fab button{width:48px;height:48px;border-radius:50%;border:0;background:#fff;color:var(--sea);box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:20px;display:grid;place-items:center}
+.fab button.on{background:var(--sea);color:#fff}
+.mapwrap{position:relative;flex:1 1 55%;display:flex;min-height:240px}
+.mapwrap #map{flex:1}
+.toast{position:absolute;z-index:600;left:10px;right:70px;top:10px;background:var(--sea);color:#fff;border-radius:12px;padding:10px 12px;font-size:14px;display:none}
+.toast.show{display:block}
+.toast button{margin-top:6px;background:#fff;color:var(--sea);border:0;border-radius:999px;min-height:40px;padding:0 14px;font-weight:600}
+.pin{background:none;border:0}
+.pin div{width:30px;height:30px;border-radius:50%;background:#fff;border:3px solid var(--roof);color:var(--roof);font:800 14px/24px Archivo,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pin.done div{background:#9aa7b1;border-color:#fff;color:#fff}
+.pin.cur div{background:var(--roof);color:#fff;border-color:#fff;width:36px;height:36px;line-height:30px;font-size:16px}
+.pin.home div{background:var(--sea);border-color:#fff;color:#fff}
+.me{width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,115,232,.35),0 1px 4px rgba(0,0,0,.4)}
+@media (min-width:900px){body{flex-direction:row;flex-wrap:wrap}header{width:100%}.mapwrap{flex:1 1 60%;height:calc(100% - 110px)}.sheet{flex:0 0 420px;height:calc(100% - 110px);border-top:0;border-left:1px solid var(--line)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header>
+ <div class="top"><h1>Tallinn te voet</h1></div>
+ <div class="tabs" role="tablist">
+  <button role="tab" id="t0" aria-selected="true"><b>Dag 1 · vr 18 dec</b>Oude stad, haven, Telliskivi</button>
+  <button role="tab" id="t1" aria-selected="false"><b>Dag 2 · zo 20 dec</b>Kadriorg &amp; kust naar Pirita</button>
+ </div>
+</header>
+<div class="mapwrap">
+ <div id="map" aria-label="Kaart met de route"></div>
+ <div class="toast" id="toast" role="status"></div>
+ <div class="fab" style="bottom:24px">
+  <button id="locate" title="Volg mijn locatie" aria-label="Volg mijn locatie">◎</button>
+  <button id="fit" title="Hele route tonen" aria-label="Hele route tonen">⤢</button>
+ </div>
+</div>
+<div class="sheet">
+ <section class="next" id="next" aria-live="polite"></section>
+ <div class="prog"><span id="ptxt"></span><div class="bar"><i id="pbar"></i></div><span id="km"></span></div>
+ <ol id="list"></ol>
+ <div class="note"><b>Goed om te weten</b><ul>
+  <li>Het is licht van ongeveer 9:20 tot 15:20. Kust en uitkijkpunten liggen in het daglicht.</li>
+  <li>Tik ◎ om je locatie te volgen. De rode lijn is dan de looproute naar de volgende stop.</li>
+  <li>Kom je binnen 40 m van een stop, dan vraagt de app of je hem wilt afvinken.</li>
+  <li>Looproutes komen van OpenStreetMap (routing.openstreetmap.de). Zonder internet zie je rechte lijnen.</li>
+ </ul></div>
+ <button class="reset" id="reset">Vinkjes van deze dag wissen</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const HOTEL={n:"Hotel",a:59.4424,o:24.7598};
+const DAYS=[
+{km:"~11 km",stops:[
+{n:"Start: hotel",t:"09:30",a:59.4424,o:24.7598,d:"Warme lagen aan. Via het Rotermann-kwartier naar de oude stad.",g:["start"]},
+{n:"Rotermann-kwartier",t:"09:40",a:59.4393,o:24.7560,d:"Oude fabrieksgebouwen met moderne architectuur ertussen.",g:["buiten","gratis"]},
+{n:"Viru-poort",t:"09:55",a:59.43658,o:24.75013,d:"De twee middeleeuwse torens van de oostelijke stadspoort.",g:["buiten","gratis"]},
+{n:"Katariina käik",t:"10:10",a:59.43745,o:24.7487,d:"Steegje met grafstenen in de muur en ambachtswerkplaatsen.",g:["buiten","gratis"]},
+{n:"Raekoja plats & kerstmarkt",t:"10:25",a:59.43733,o:24.74534,d:"Stadhuisplein met kerstmarkt. Kijk ook even bij de Raeapteek op de hoek.",g:["buiten","gratis"]},
+{n:"Nigulistekerk",t:"10:50",a:59.43594,o:24.74271,d:"Gotische kerk met de Dodendans. Een glazen lift gaat naar de toren (betaald, di–zo).",g:["buiten","€ optioneel"]},
+{n:"Kiek in de Kök & Deense Koningstuin",t:"11:10",a:59.43469,o:24.74123,d:"Kanonnentoren en de tuin van de legende over de Deense vlag.",g:["buiten","gratis"]},
+{n:"Toompea-kasteel & Lange Hermann",t:"11:25",a:59.4354,o:24.7376,d:"Het roze parlementsgebouw. Loop naar het Hirvepark voor de toren.",g:["buiten","gratis"]},
+{n:"Alexander Nevski-kathedraal",t:"11:40",a:59.43584,o:24.73944,d:"Orthodoxe kathedraal met uivormige koepels. Gratis even binnen opwarmen.",g:["binnen/buiten","gratis"]},
+{n:"Kohtuotsa-uitkijkpunt",t:"12:00",a:59.43781,o:24.74188,d:"Het klassieke uitzicht over de rode daken en de zee.",g:["buiten","gratis"]},
+{n:"Patkuli-uitkijkpunt",t:"12:15",a:59.43858,o:24.74113,d:"Uitzicht op de stadsmuur en de haven. Neem daarna de trap naar beneden.",g:["buiten","gratis"]},
+{n:"Lunch: Pikk-straat",t:"12:30",a:59.4395,o:24.7458,d:"Pauze in de Pikk-straat of rond het Raekoja plats.",g:["pauze"]},
+{n:"Sint-Olafkerk",t:"13:30",a:59.44153,o:24.74735,d:"Ooit het hoogste gebouw ter wereld. De toren is in de winter dicht.",g:["buiten","gratis"]},
+{n:"Dikke Margaretha",t:"13:45",a:59.44253,o:24.74945,d:"Kanonnentoren met een scheepvaartmuseum en dakterras.",g:["buiten","€ optioneel"]},
+{n:"Linnahall",t:"14:05",a:59.4461,o:24.7535,d:"Sovjet-betonkolos aan zee. Het dak geeft uitzicht over de baai, maar pas op als het glad is.",g:["buiten","gratis"]},
+{n:"Patarei-zeefort",t:"14:25",a:59.4497,o:24.7447,d:"Zeefort en voormalige gevangenis aan de kust.",g:["buiten","gratis"]},
+{n:"Lennusadam",t:"14:40",a:59.45171,o:24.73837,d:"Historische schepen aan de kade en een onderzeeër in de hangar. Open vr 10–18, betaald.",g:["binnen/buiten","€ optioneel"]},
+{n:"Kalamaja",t:"15:45",a:59.4472,o:24.7345,d:"Kleurrijke houten huizen. Wandel door de straatjes naar het zuiden.",g:["buiten","gratis"]},
+{n:"Balti Jaama Turg",t:"16:15",a:59.4406,o:24.7365,d:"Markthal met streetfood, vintage en lokale producten.",g:["binnen","gratis"]},
+{n:"Telliskivi Creative City",t:"16:45",a:59.44,o:24.729,d:"Street art, winkeltjes en cafés. Eet hier en ga daarna met een Uber of ~2,5 km lopend terug.",g:["buiten","gratis"]}
+]},
+{km:"~11 km + bus/Uber terug",stops:[
+{n:"Start: hotel",t:"09:30",a:59.4424,o:24.7598,d:"Oostwaarts naar Kadriorg, zo'n 30 minuten lopen.",g:["start"]},
+{n:"Kadriorg-park",t:"10:00",a:59.4373,o:24.78,d:"Het park van Peter de Grote. Begin bij de zwanenvijver.",g:["buiten","gratis"]},
+{n:"Kadriorg-paleis",t:"10:20",a:59.43853,o:24.79081,d:"Barok paleis. Het kunstmuseum is zo 10–18 open (betaald).",g:["binnen/buiten","€ optioneel"]},
+{n:"KUMU",t:"11:00",a:59.43622,o:24.7962,d:"Modern kunstmuseum. Het gebouw is ook van buiten de moeite (zo 10–18).",g:["binnen/buiten","€ optioneel"]},
+{n:"Russalka-monument",t:"11:40",a:59.4415,o:24.7952,d:"Engel aan de kust. Hier begint de promenade.",g:["buiten","gratis"]},
+{n:"Zangfestivalterrein",t:"12:00",a:59.444,o:24.808,d:"Podium van de Zingende Revolutie. Uitzicht over de stad.",g:["buiten","gratis"]},
+{n:"Maarjamäe-memorial & kasteel",t:"12:35",a:59.45245,o:24.81024,d:"Sovjetmonument. In het kasteel zit een museum met lunchcafé (zo 10–18).",g:["binnen/buiten","€ optioneel"]},
+{n:"Pirita-promenade",t:"13:30",a:59.4665,o:24.8255,d:"Langs de baai, met uitzicht terug op de skyline.",g:["buiten","gratis"]},
+{n:"Pirita-kloosterruïne",t:"14:00",a:59.4689,o:24.8357,d:"Ruïne van een 15e-eeuws klooster.",g:["buiten","gratis"]},
+{n:"Strand van Pirita",t:"14:30",a:59.4725,o:24.833,d:"Stil winterstrand met dennenbos. Daarna terug met de bus of een Uber (~10 min).",g:["buiten","gratis"]},
+{n:"Avond: kerstmarkt bij donker",t:"17:00",a:59.43733,o:24.74534,d:"De verlichte kerstmarkt en de oude stad bij avond.",g:["buiten","gratis"]}
+]}];
+
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KEY="tallinn-route-v1";
+let day=0,done={},me=null,follow=false,meMark=null,meAcc=null,dayLine=null,navLine=null,pins=[],lastNav=null,navTimer=0,asked={};
+try{done=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+try{if(localStorage.getItem(KEY+"-day")==="1")day=1}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(done));localStorage.setItem(KEY+"-day",String(day))}catch(e){}};
+const id=(d,i)=>d+"-"+i;
+const gm=s=>`https://www.google.com/maps/dir/?api=1&destination=${s.a},${s.o}&travelmode=walking`;
+const am=s=>`https://maps.apple.com/?daddr=${s.a},${s.o}&dirflg=w`;
+const dist=(a,b)=>{const R=6371e3,r=Math.PI/180,dl=(b[0]-a[0])*r,dn=(b[1]-a[1])*r;const x=Math.sin(dl/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+const fmt=m=>m<1000?Math.round(m/10)*10+" m":(m/1000).toFixed(1).replace(".",",")+" km";
+const OSRM="https://routing.openstreetmap.de/routed-foot/route/v1/foot/";
+const cache={};
+async function route(pts){
+  const k=pts.map(p=>p[1].toFixed(5)+","+p[0].toFixed(5)).join(";");
+  if(cache[k])return cache[k];
+  const r=await fetch(OSRM+k+"?overview=full&geometries=geojson");
+  if(!r.ok)throw new Error(r.status);
+  const j=await r.json();if(!j.routes||!j.routes[0])throw new Error("geen route");
+  const R=j.routes[0];return cache[k]={ll:R.geometry.coordinates.map(c=>[c[1],c[0]]),m:R.distance,legs:R.legs.map(l=>l.distance)};
+}
+
+const map=L.map("map",{zoomControl:false}).setView([59.4385,24.745],14);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+const stopsLayer=L.layerGroup().addTo(map);
+
+const S=()=>DAYS[day].stops;
+const nextIdx=()=>S().findIndex((s,i)=>i>0&&!done[id(day,i)]);
+
+async function drawDay(){
+  if(dayLine)map.removeLayer(dayLine);
+  const pts=S().map(s=>[s.a,s.o]);
+  dayLine=L.polyline(pts,{color:"#12324a",weight:5,opacity:.45,dashArray:"8 8"}).addTo(map);
+  const d=day;
+  try{
+    const r=await route(pts);if(d!==day)return;
+    map.removeLayer(dayLine);
+    dayLine=L.polyline(r.ll,{color:"#12324a",weight:5,opacity:.55}).addTo(map);
+    $("km").textContent=fmt(r.m)+" lopen";
+  }catch(e){}
+  dayLine.bringToBack();
+}
+function drawPins(){
+  stopsLayer.clearLayers();const n=nextIdx();
+  pins=S().map((s,i)=>{const cls=i===0?"home":(done[id(day,i)]?"done":(i===n?"cur":""));
+    const m=L.marker([s.a,s.o],{icon:L.divIcon({className:"pin "+cls,html:`<div>${i===0?"H":i}</div>`,iconSize:i===n?[36,36]:[30,30]}),zIndexOffset:i===n?1000:0,title:s.n}).addTo(stopsLayer);
+    m.on("click",()=>{const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"center"})});
+    m.bindTooltip(s.n,{direction:"top",offset:[0,-14]});return m});
+}
+function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[30,30]})}
+
+function renderSheet(){
+  const st=S(),n=nextIdx(),tot=st.length-1,cnt=st.filter((s,i)=>i>0&&done[id(day,i)]).length;
+  ["t0","t1"].forEach((t,i)=>$(t).setAttribute("aria-selected",String(i===day)));
+  $("ptxt").textContent=`${cnt} / ${tot} gezien`;$("pbar").style.width=(cnt/tot*100)+"%";
+  if(!$("km").textContent)$("km").textContent=DAYS[day].km;
+  const nx=n<0?null:st[n];
+  $("next").innerHTML=nx?`<small>Volgende stop · ${n} van ${tot} · ${esc(nx.t)}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik ◎ voor je locatie en de looproute"}</div>
+   <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google Maps</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a></div>`
+   :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Terug naar het hotel</a></div>`;
+  if(nx)$("navgo").onclick=()=>{if(!me){startLocate();return}follow=true;$("locate").classList.add("on");updateNav(true)};
+  $("list").innerHTML=st.map((s,i)=>{const dn=i>0&&done[id(day,i)];return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""}">
+   ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
+   <div><h3>${esc(s.n)}</h3><div class="meta">${esc(s.t)} · ${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
+   ${i===0?"":`<div class="links"><button class="btn" data-show="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div></li>`}).join("");
+}
+function render(){renderSheet();drawPins();if(me)updateNav(true);else if(navLine){map.removeLayer(navLine);navLine=null}}
+
+async function updateNav(force){
+  const n=nextIdx(),info=$("navinfo");
+  if(n<0||!me){if(navLine){map.removeLayer(navLine);navLine=null}return}
+  const s=S()[n],crow=dist(me,[s.a,s.o]);
+  if(crow<40&&!asked[id(day,n)]){asked[id(day,n)]=1;showToast(n)}
+  const now=Date.now();
+  if(!force&&lastNav&&dist(lastNav.p,me)<35&&lastNav.n===n+"/"+day&&now-navTimer<60000){if(info)info.textContent=`${fmt(lastNav.m)} · ~${Math.max(1,Math.round(lastNav.m/80))} min lopen`;return}
+  navTimer=now;const key=n+"/"+day;
+  try{
+    const r=await route([me,[s.a,s.o]]);
+    if(navLine)map.removeLayer(navLine);
+    navLine=L.polyline(r.ll,{color:"#c8452c",weight:7,opacity:.9}).addTo(map);
+    lastNav={p:me.slice(),n:key,m:r.m};
+    if(info)info.textContent=`${fmt(r.m)} · ~${Math.max(1,Math.round(r.m/80))} min lopen`;
+  }catch(e){
+    if(navLine)map.removeLayer(navLine);
+    navLine=L.polyline([me,[s.a,s.o]],{color:"#c8452c",weight:5,dashArray:"6 8"}).addTo(map);
+    if(info)info.textContent=`${fmt(crow)} hemelsbreed (geen looproute beschikbaar)`;
+  }
+  if(force&&follow)map.fitBounds(navLine.getBounds(),{padding:[40,40],maxZoom:17});
+}
+function showToast(n){
+  const t=$("toast"),s=S()[n];
+  t.innerHTML=`Je bent bij <b>${esc(s.n)}</b>.<br><button id="tok">Afvinken</button> <button id="tno" style="background:transparent;color:#fff;border:1px solid #fff">Nog niet</button>`;
+  t.classList.add("show");
+  $("tok").onclick=()=>{done[id(day,n)]=true;save();t.classList.remove("show");render()};
+  $("tno").onclick=()=>t.classList.remove("show");
+}
+
+let watch=null;
+function startLocate(){
+  if(!("geolocation" in navigator)){alert("Je browser geeft geen locatie door.");return}
+  follow=true;$("locate").classList.add("on");
+  if(watch!==null){if(me)map.setView(me,Math.max(map.getZoom(),16));return}
+  watch=navigator.geolocation.watchPosition(p=>{
+    const first=!me;me=[p.coords.latitude,p.coords.longitude];
+    if(!meMark){meMark=L.marker(me,{icon:L.divIcon({className:"",html:'<div class="me"></div>',iconSize:[20,20]}),zIndexOffset:2000,interactive:false}).addTo(map);meAcc=L.circle(me,{radius:p.coords.accuracy,color:"#1a73e8",weight:1,fillOpacity:.1,interactive:false}).addTo(map)}
+    else{meMark.setLatLng(me);meAcc.setLatLng(me).setRadius(p.coords.accuracy)}
+    if(follow&&!first)map.panTo(me,{animate:true});
+    updateNav(first);
+  },e=>{follow=false;$("locate").classList.remove("on");alert("Locatie niet beschikbaar: "+(e.code===1?"geef de site toestemming in je browserinstellingen.":e.message))},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+}
+map.on("dragstart",()=>{follow=false;$("locate").classList.remove("on")});
+$("locate").onclick=()=>{if(follow&&watch!==null){follow=false;$("locate").classList.remove("on")}else startLocate()};
+$("fit").onclick=()=>{follow=false;$("locate").classList.remove("on");fitDay()};
+$("list").addEventListener("click",e=>{
+  const b=e.target.closest(".chk[data-i]");
+  if(b){const k=id(day,+b.dataset.i);if(done[k])delete done[k];else done[k]=true;save();render();return}
+  const sh=e.target.closest("[data-show]");
+  if(sh){const s=S()[+sh.dataset.show];follow=false;$("locate").classList.remove("on");map.setView([s.a,s.o],17);pins[+sh.dataset.show].openTooltip()}
+});
+const setDay=d=>{day=d;save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
+$("t0").onclick=()=>setDay(0);$("t1").onclick=()=>setDay(1);
+$("reset").onclick=()=>{Object.keys(done).forEach(k=>{if(k.startsWith(day+"-"))delete done[k]});asked={};save();render()};
+render();drawDay();fitDay();
+}
+</script>
+</body>
+</html>

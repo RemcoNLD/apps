@@ -55,6 +55,10 @@ li{align-items:center}
 li.open{align-items:start}
 .listbar{display:flex;justify-content:flex-end;margin-top:8px}
 .listbar button{background:transparent;border:0;color:var(--mute);font-size:13px;min-height:36px;padding:0 4px;text-decoration:underline}
+.pop .leaflet-popup-content{margin:12px 14px;color:#10202c;font:14px/1.4 Inter,system-ui,sans-serif}
+.pp small{color:#5b6b77;font-size:12px}.pp b{display:block;font-family:Archivo;font-size:17px;margin:2px 0 4px}.pp p{margin:0 0 8px}
+.pb{display:flex;flex-wrap:wrap;gap:6px}.pb .btn{min-height:40px;padding:0 12px;font-size:13px;background:#f3f6f8;border:1px solid #e3e8ec;color:#10202c}
+.pb .btn.pri{background:#c8452c;border-color:#c8452c;color:#fff;flex:1 1 100%}.pb .btn[disabled]{opacity:.6}
 #mini{display:none;position:absolute;z-index:550;left:10px;right:70px;bottom:calc(env(safe-area-inset-bottom) + 14px);background:var(--roof);color:#fff;border-radius:12px;padding:8px 12px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #mini b{display:block;font-family:Archivo;font-size:16px}
 body.full header,body.full .sheet{display:none}
@@ -225,11 +229,33 @@ function drawPins(){
   stopsLayer.clearLayers();const n=navIdx();
   pins=S().map((s,i)=>{const cls=i===0?"home":(done[id(day,i)]?"done":(i===n?"cur":""));
     const m=L.marker([s.a,s.o],{icon:L.divIcon({className:"pin "+cls,html:`<div>${i===0?"H":i}</div>`,iconSize:i===n?[36,36]:[30,30]}),zIndexOffset:i===n?1000:0,title:s.n}).addTo(stopsLayer);
-    m.on("click",()=>{const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"center"})});
-    m.bindTooltip(s.n,{direction:"top",offset:[0,-14]});return m});
+    m.bindPopup(()=>popHtml(i),{className:"pop",maxWidth:280,minWidth:220,offset:[0,-10],autoPanPaddingTopLeft:[10,60],autoPanPaddingBottomRight:[70,80]});
+    m.on("click",()=>{if(!document.body.classList.contains("full")){const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"nearest"})}});
+    return m});
 }
 function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[30,30]})}
 
+/* Pop-up bij een bolletje op de kaart: ook bruikbaar in schermvullende stand. */
+function popHtml(i){
+  const s=S()[i],dn=i>0&&done[id(day,i)],isT=i===navIdx();
+  return `<div class="pp"><small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
+  ${i===0?`<div class="pb"><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Navigeer (Google)</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`:
+  `<div class="pb"><button class="btn pri" data-pgo="${i}"${isT&&me?" disabled":""}>${isT&&me?"Route staat al hierheen":"Navigeer hierheen"}</button>
+  <button class="btn" data-pdone="${i}">${dn?"Niet gezien":"Afvinken"}</button>
+  <a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div>`;
+}
+function toggleDone(i){const k=id(day,i);if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render()}
+function chooseTarget(i,fromMap){
+  const s=S()[i];target=i;saveTarget();lastNav=null;
+  if(canRotate&&map.getBearing()&&mode!==2)map.setBearing(0);
+  if(me&&watch!==null){if(mode===0){mode=1;paintButton()}render()}
+  else{mode=0;paintButton();render();if(!fromMap)map.setView([s.a,s.o],17);quickMsg("Bestemming gekozen. Tik op de locatieknop voor de looproute hierheen.")}
+}
+map.on("popupopen",ev=>{
+  const el=ev.popup.getElement();if(!el)return;
+  el.querySelectorAll("[data-pgo]").forEach(x=>x.onclick=()=>{map.closePopup();chooseTarget(+x.dataset.pgo,true)});
+  el.querySelectorAll("[data-pdone]").forEach(x=>x.onclick=()=>{map.closePopup();toggleDone(+x.dataset.pdone)});
+});
 /* Inklappen: standaard is alleen de huidige stop open; daarna onthoudt de app wat je zelf open- of dichtklapt. */
 let openState={};
 const isOpen=(i,n)=>openState[day+"-"+i]!==undefined?openState[day+"-"+i]:i===n;
@@ -388,16 +414,12 @@ setFull(wasFull);
 paintButton();
 $("list").addEventListener("click",e=>{
   const b=e.target.closest(".chk[data-i]");
-  if(b){const i=+b.dataset.i,k=id(day,i);if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render();return}
+  if(b){toggleDone(+b.dataset.i);return}
   const tg=e.target.closest("[data-tog]");
   if(tg){const i=+tg.dataset.tog,li=tg.closest("li"),op=!li.classList.contains("open");openState[day+"-"+i]=op;li.classList.toggle("open",op);tg.setAttribute("aria-expanded",String(op));
     const n=navIdx();$("allbtn").textContent=S().every((x,j)=>isOpen(j,n))?"Alles dichtklappen":"Alles openklappen";return}
   const sh=e.target.closest("[data-show]");
-  if(sh){const i=+sh.dataset.show,s=S()[i];
-    target=i;saveTarget();lastNav=null;
-    if(canRotate&&map.getBearing())map.setBearing(0);
-    if(me&&watch!==null){mode=1;paintButton();render()}
-    else{mode=0;paintButton();render();map.setView([s.a,s.o],17);pins[i].openTooltip();quickMsg("Bestemming gekozen. Tik op de locatieknop voor de looproute hierheen.")}
+  if(sh){const i=+sh.dataset.show;chooseTarget(i,false);if(!me||watch===null)pins[i].openPopup();
     $("next").scrollIntoView({behavior:"smooth",block:"start"})}
 });
 const setDay=d=>{day=d;target=null;saveTarget();save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};

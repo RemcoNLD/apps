@@ -64,7 +64,15 @@ li p{margin:0 0 6px;font-size:14px}
 .pin.done div{background:#9aa7b1;border-color:#fff;color:#fff}
 .pin.cur div{background:var(--roof);color:#fff;border-color:#fff;width:36px;height:36px;line-height:30px;font-size:16px}
 .pin.home div{background:var(--sea);border-color:#fff;color:#fff}
-.me{width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,115,232,.35),0 1px 4px rgba(0,0,0,.4)}
+.mewrap{position:relative;width:64px;height:64px}
+.me{position:absolute;left:22px;top:22px;width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,115,232,.35),0 1px 4px rgba(0,0,0,.4)}
+.cone{position:absolute;inset:0;display:none;transform-origin:50% 50%}
+.cone.on{display:block}
+.fab button svg{width:24px;height:24px}
+.fab button.compass{background:#1a73e8;color:#fff}
+.fab .mode{position:absolute;right:56px;top:12px;white-space:nowrap;background:var(--sea);color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;opacity:0;transition:opacity .3s;pointer-events:none}
+.fab .mode.show{opacity:1}
+.fab>div{position:relative}
 @media (min-width:900px){body{flex-direction:row;flex-wrap:wrap}header{width:100%}.mapwrap{flex:1 1 60%;height:calc(100% - 110px)}.sheet{flex:0 0 420px;height:calc(100% - 110px);border-top:0;border-left:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -81,7 +89,7 @@ li p{margin:0 0 6px;font-size:14px}
  <div id="map" aria-label="Kaart met de route"></div>
  <div class="toast" id="toast" role="status"></div>
  <div class="fab" style="bottom:24px">
-  <button id="locate" title="Volg mijn locatie" aria-label="Volg mijn locatie">◎</button>
+  <div><span class="mode" id="modelbl"></span><button id="locate" title="Locatie: uit" aria-label="Locatie: uit"></button></div>
   <button id="fit" title="Hele route tonen" aria-label="Hele route tonen">⤢</button>
  </div>
 </div>
@@ -91,13 +99,15 @@ li p{margin:0 0 6px;font-size:14px}
  <ol id="list"></ol>
  <div class="note"><b>Goed om te weten</b><ul>
   <li>Het is licht van ongeveer 9:20 tot 15:20. Kust en uitkijkpunten liggen in het daglicht.</li>
-  <li>Tik ◎ om je locatie te volgen. De rode lijn is dan de looproute naar de volgende stop.</li>
+  <li>De locatieknop heeft drie standen: <b>uit</b> → <b>volgen</b> (noorden boven) → <b>kompas</b> (de kaart draait mee met waar je telefoon naar wijst). De rode lijn is de looproute naar de volgende stop.</li>
+  <li>Kompas op iPhone: bij de eerste keer vraagt Safari om toegang tot "beweging en richting". Tik op Sta toe.</li>
   <li>Kom je binnen 40 m van een stop, dan vraagt de app of je hem wilt afvinken.</li>
   <li>Looproutes komen van OpenStreetMap (routing.openstreetmap.de). Zonder internet zie je rechte lijnen.</li>
  </ul></div>
  <button class="reset" id="reset">Vinkjes van deze dag wissen</button>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-rotate@0.6.2/dist/leaflet-rotate.js"></script>
 <script>
 {
 const HOTEL={n:"Hotel",a:59.4424,o:24.7598};
@@ -141,7 +151,7 @@ const DAYS=[
 const $=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY="tallinn-route-v1";
-let day=0,done={},me=null,follow=false,meMark=null,meAcc=null,dayLine=null,navLine=null,pins=[],lastNav=null,navTimer=0,asked={};
+let day=0,done={},me=null,mode=0,meMark=null,meAcc=null,dayLine=null,navLine=null,pins=[],lastNav=null,navTimer=0,asked={};
 try{done=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
 try{if(localStorage.getItem(KEY+"-day")==="1")day=1}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(done));localStorage.setItem(KEY+"-day",String(day))}catch(e){}};
@@ -161,7 +171,8 @@ async function route(pts){
   const R=j.routes[0];return cache[k]={ll:R.geometry.coordinates.map(c=>[c[1],c[0]]),m:R.distance,legs:R.legs.map(l=>l.distance)};
 }
 
-const map=L.map("map",{zoomControl:false}).setView([59.4385,24.745],14);
+const map=L.map("map",{zoomControl:false,rotate:true,bearing:0,touchRotate:false,rotateControl:false,shiftKeyRotate:false}).setView([59.4385,24.745],14);
+const canRotate=typeof map.setBearing==="function";
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
 const stopsLayer=L.layerGroup().addTo(map);
 
@@ -196,10 +207,10 @@ function renderSheet(){
   $("ptxt").textContent=`${cnt} / ${tot} gezien`;$("pbar").style.width=(cnt/tot*100)+"%";
   if(!$("km").textContent)$("km").textContent=DAYS[day].km;
   const nx=n<0?null:st[n];
-  $("next").innerHTML=nx?`<small>Volgende stop · ${n} van ${tot} · ${esc(nx.t)}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik ◎ voor je locatie en de looproute"}</div>
+  $("next").innerHTML=nx?`<small>Volgende stop · ${n} van ${tot} · ${esc(nx.t)}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
    <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google Maps</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a></div>`
    :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Terug naar het hotel</a></div>`;
-  if(nx)$("navgo").onclick=()=>{if(!me){startLocate();return}follow=true;$("locate").classList.add("on");updateNav(true)};
+  if(nx)$("navgo").onclick=()=>{if(mode===0)setMode(1);else updateNav(true)};
   $("list").innerHTML=st.map((s,i)=>{const dn=i>0&&done[id(day,i)];return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""}">
    ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
    <div><h3>${esc(s.n)}</h3><div class="meta">${esc(s.t)} · ${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
@@ -226,7 +237,7 @@ async function updateNav(force){
     navLine=L.polyline([me,[s.a,s.o]],{color:"#c8452c",weight:5,dashArray:"6 8"}).addTo(map);
     if(info)info.textContent=`${fmt(crow)} hemelsbreed (geen looproute beschikbaar)`;
   }
-  if(force&&follow)map.fitBounds(navLine.getBounds(),{padding:[40,40],maxZoom:17});
+  if(force&&mode===1)map.fitBounds(navLine.getBounds(),{padding:[40,40],maxZoom:17});
 }
 function showToast(n){
   const t=$("toast"),s=S()[n];
@@ -236,27 +247,99 @@ function showToast(n){
   $("tno").onclick=()=>t.classList.remove("show");
 }
 
-let watch=null;
-function startLocate(){
-  if(!("geolocation" in navigator)){alert("Je browser geeft geen locatie door.");return}
-  follow=true;$("locate").classList.add("on");
-  if(watch!==null){if(me)map.setView(me,Math.max(map.getZoom(),16));return}
+/* --- Locatieknop: 0 = uit, 1 = volgen (noorden boven), 2 = kompas (kaart draait mee) --- */
+const ICONS=[
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>',
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>',
+ '<svg viewBox="0 0 24 24"><path d="M12 2 19 21 12 17 5 21Z" fill="currentColor"/></svg>'];
+const LABELS=["Locatie: uit","Volgen · noorden boven","Kompas · kaart draait mee"];
+let watch=null,heading=null,shown=null,gpsHeading=null,orientOn=false,lastOrient=0,raf=0,lblT=0;
+
+function paintButton(){
+  const b=$("locate");b.innerHTML=ICONS[mode];
+  b.classList.toggle("on",mode===1);b.classList.toggle("compass",mode===2);
+  b.title=b.ariaLabel=LABELS[mode]+" (tik om te wisselen)";
+}
+function flashLabel(t){const l=$("modelbl");l.textContent=t;l.classList.add("show");clearTimeout(lblT);lblT=setTimeout(()=>l.classList.remove("show"),1800)}
+function quickMsg(t){const el=$("toast");el.textContent=t;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3500)}
+
+function setMode(m){
+  if(m===2&&!canRotate){quickMsg("Draaien van de kaart wordt niet ondersteund in deze browser.");m=0}
+  mode=m;paintButton();flashLabel(LABELS[mode]);
+  if(mode===0){if(canRotate&&map.getBearing())map.resetNorth({duration:.4});return}
+  startOrientation();startWatch();
+  if(mode===1&&canRotate&&map.getBearing())map.resetNorth({duration:.4});
+  if(me)map.setView(me,Math.max(map.getZoom(),mode===2?17:16),{animate:true});
+  if(mode===2){shown=null;loop();setTimeout(()=>{if(mode===2&&heading===null)quickMsg("Nog geen kompas. Op een telefoon: geef toegang tot beweging/richting, of loop een stukje, dan draait de kaart op je looprichting.")},4000)}
+}
+$("locate").onclick=()=>setMode((mode+1)%3);
+
+function startWatch(){
+  if(watch!==null)return;
+  if(!("geolocation" in navigator)){quickMsg("Je browser geeft geen locatie door.");setMode(0);return}
   watch=navigator.geolocation.watchPosition(p=>{
     const first=!me;me=[p.coords.latitude,p.coords.longitude];
-    if(!meMark){meMark=L.marker(me,{icon:L.divIcon({className:"",html:'<div class="me"></div>',iconSize:[20,20]}),zIndexOffset:2000,interactive:false}).addTo(map);meAcc=L.circle(me,{radius:p.coords.accuracy,color:"#1a73e8",weight:1,fillOpacity:.1,interactive:false}).addTo(map)}
-    else{meMark.setLatLng(me);meAcc.setLatLng(me).setRadius(p.coords.accuracy)}
-    if(follow&&!first)map.panTo(me,{animate:true});
-    updateNav(first);
-  },e=>{follow=false;$("locate").classList.remove("on");alert("Locatie niet beschikbaar: "+(e.code===1?"geef de site toestemming in je browserinstellingen.":e.message))},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+    const h=p.coords.heading,sp=p.coords.speed;
+    gpsHeading=(Number.isFinite(h)&&sp>0.6)?h:null;
+    if(!orientOn&&gpsHeading!==null)heading=gpsHeading;
+    if(!meMark){
+      meMark=L.marker(me,{icon:L.divIcon({className:"",html:'<div class="mewrap"><svg class="cone" id="cone" viewBox="0 0 64 64"><defs><radialGradient id="cg" cx="50%" cy="100%" r="100%"><stop offset="0" stop-color="#1a73e8" stop-opacity=".55"/><stop offset="1" stop-color="#1a73e8" stop-opacity="0"/></radialGradient></defs><path d="M32 32 L17 4 A30 30 0 0 1 47 4 Z" fill="url(#cg)"/></svg><div class="me"></div></div>',iconSize:[64,64],iconAnchor:[32,32]}),zIndexOffset:2000,interactive:false}).addTo(map);
+      meAcc=L.circle(me,{radius:p.coords.accuracy,color:"#1a73e8",weight:1,fillOpacity:.1,interactive:false}).addTo(map);
+    }else{meMark.setLatLng(me);meAcc.setLatLng(me).setRadius(p.coords.accuracy)}
+    if(mode&&first)map.setView(me,Math.max(map.getZoom(),mode===2?17:16));
+    else if(mode)map.panTo(me,{animate:true,duration:.5});
+    paintCone();updateNav(first);
+  },e=>{watch=null;setMode(0);quickMsg("Locatie niet beschikbaar: "+(e.code===1?"geef de site toestemming in je browserinstellingen.":e.message))},{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
 }
-map.on("dragstart",()=>{follow=false;$("locate").classList.remove("on")});
-$("locate").onclick=()=>{if(follow&&watch!==null){follow=false;$("locate").classList.remove("on")}else startLocate()};
-$("fit").onclick=()=>{follow=false;$("locate").classList.remove("on");fitDay()};
+
+/* Kompas: iOS geeft webkitCompassHeading (na toestemming), Android deviceorientationabsolute. */
+function startOrientation(){
+  if(orientOn)return;
+  const D=window.DeviceOrientationEvent;
+  const go=()=>{
+    const ev="ondeviceorientationabsolute" in window?"deviceorientationabsolute":"deviceorientation";
+    window.addEventListener(ev,onOrient,true);orientOn=true;
+  };
+  if(D&&typeof D.requestPermission==="function"){
+    D.requestPermission().then(r=>{if(r==="granted")go();else quickMsg("Geen toegang tot het kompas. De kaart draait dan op je looprichting.")}).catch(()=>{});
+  }else if(D)go();
+}
+function onOrient(e){
+  let h=null;
+  if(e.webkitCompassHeading!=null&&Number.isFinite(e.webkitCompassHeading))h=e.webkitCompassHeading;
+  else if((e.absolute||e.type==="deviceorientationabsolute")&&Number.isFinite(e.alpha))h=360-e.alpha;
+  if(h===null)return;
+  const scr=(screen.orientation&&Number.isFinite(screen.orientation.angle))?screen.orientation.angle:(window.orientation||0);
+  heading=((h+scr)%360+360)%360;lastOrient=Date.now();
+  if(!raf)paintCone();
+}
+const wrap=a=>((a+540)%360)-180;
+function loop(){
+  raf=0;if(mode!==2)return;
+  if(Date.now()-lastOrient>3000&&gpsHeading!==null)heading=gpsHeading;
+  if(heading!==null){
+    shown=shown===null?heading:(shown+wrap(heading-shown)*0.2+360)%360;
+    const target=(360-shown)%360;
+    if(Math.abs(wrap(target-map.getBearing()))>0.4)map.setBearing(target);
+  }
+  paintCone();raf=requestAnimationFrame(loop);
+}
+function paintCone(){
+  const c=$("cone");if(!c)return;
+  if(heading===null){c.classList.remove("on");return}
+  const b=canRotate?map.getBearing():0;
+  c.classList.add("on");c.style.transform=`rotate(${((mode===2&&shown!==null?shown:heading)+b)%360}deg)`;
+}
+map.on("rotate",paintCone);
+
+map.on("dragstart",()=>{if(mode){mode=0;paintButton();flashLabel(LABELS[0]);if(canRotate&&map.getBearing())map.resetNorth({duration:.4})}});
+$("fit").onclick=()=>{mode=0;paintButton();if(canRotate&&map.getBearing())map.setBearing(0);fitDay()};
+paintButton();
 $("list").addEventListener("click",e=>{
   const b=e.target.closest(".chk[data-i]");
   if(b){const k=id(day,+b.dataset.i);if(done[k])delete done[k];else done[k]=true;save();render();return}
   const sh=e.target.closest("[data-show]");
-  if(sh){const s=S()[+sh.dataset.show];follow=false;$("locate").classList.remove("on");map.setView([s.a,s.o],17);pins[+sh.dataset.show].openTooltip()}
+  if(sh){const s=S()[+sh.dataset.show];mode=0;paintButton();if(canRotate&&map.getBearing())map.setBearing(0);map.setView([s.a,s.o],17);pins[+sh.dataset.show].openTooltip()}
 });
 const setDay=d=>{day=d;save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
 $("t0").onclick=()=>setDay(0);$("t1").onclick=()=>setDay(1);

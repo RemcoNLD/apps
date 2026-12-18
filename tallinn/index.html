@@ -42,7 +42,26 @@ li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;padding:12px;b
 li.done{opacity:.55}li.cur{box-shadow:0 0 0 2px var(--roof) inset;border-color:var(--roof)}
 .chk{width:44px;height:44px;border-radius:50%;border:2px solid var(--roof);background:transparent;color:var(--roof);font-family:Archivo;font-weight:800;font-size:16px;display:grid;place-items:center;padding:0}
 li.done .chk{background:var(--roof);color:#fff}
-li h3{font-size:17px}
+li h3{font-size:17px;margin:0}
+.tog{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;cursor:pointer}
+.tog:focus-visible{outline:3px solid var(--roof);outline-offset:2px;border-radius:6px}
+.tog h3{flex:1}
+.tog .tm{font-size:12px;color:var(--mute);white-space:nowrap}
+.tog .car{width:10px;height:10px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg);margin:0 4px 4px 0;transition:transform .2s}
+li.open .tog .car{transform:rotate(-135deg);margin:4px 4px 0 0}
+li .body{display:none;padding-top:2px}
+li.open .body{display:block}
+li{align-items:center}
+li.open{align-items:start}
+.listbar{display:flex;justify-content:flex-end;margin-top:8px}
+.listbar button{background:transparent;border:0;color:var(--mute);font-size:13px;min-height:36px;padding:0 4px;text-decoration:underline}
+#mini{display:none;position:absolute;z-index:550;left:10px;right:70px;bottom:calc(env(safe-area-inset-bottom) + 14px);background:var(--roof);color:#fff;border-radius:12px;padding:8px 12px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#mini b{display:block;font-family:Archivo;font-size:16px}
+body.full header,body.full .sheet{display:none}
+body.full .mapwrap{flex:1 1 100%;height:100%}
+body.full #mini{display:block}
+body.full .fab{bottom:calc(env(safe-area-inset-bottom) + 14px)!important}
+body.full .toast{top:calc(env(safe-area-inset-top) + 10px)}
 .meta{font-size:12px;color:var(--mute);margin:2px 0 4px}
 li p{margin:0 0 6px;font-size:14px}
 .links{display:flex;flex-wrap:wrap;gap:6px}
@@ -90,12 +109,15 @@ li p{margin:0 0 6px;font-size:14px}
  <div class="toast" id="toast" role="status"></div>
  <div class="fab" style="bottom:24px">
   <div><span class="mode" id="modelbl"></span><button id="locate" title="Locatie: uit" aria-label="Locatie: uit"></button></div>
-  <button id="fit" title="Hele route tonen" aria-label="Hele route tonen">⤢</button>
+  <button id="fit" title="Hele route tonen" aria-label="Hele route tonen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7 16.5c3-1 2-5 5-5.5s3-3 5-4"/></svg></button>
+  <button id="max" title="Kaart groot" aria-label="Kaart schermvullend" aria-pressed="false"></button>
  </div>
+ <div id="mini" aria-live="polite"></div>
 </div>
 <div class="sheet">
  <section class="next" id="next" aria-live="polite"></section>
  <div class="prog"><span id="ptxt"></span><div class="bar"><i id="pbar"></i></div><span id="km"></span></div>
+ <div class="listbar"><button id="allbtn">Alles openklappen</button></div>
  <ol id="list"></ol>
  <div class="note"><b>Goed om te weten</b><ul>
   <li>Het is licht van ongeveer 9:20 tot 15:20. Kust en uitkijkpunten liggen in het daglicht.</li>
@@ -208,6 +230,11 @@ function drawPins(){
 }
 function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[30,30]})}
 
+/* Inklappen: standaard is alleen de huidige stop open; daarna onthoudt de app wat je zelf open- of dichtklapt. */
+let openState={};
+const isOpen=(i,n)=>openState[day+"-"+i]!==undefined?openState[day+"-"+i]:i===n;
+function setMini(h){$("mini").innerHTML=h}
+function setInfo(t){const info=$("navinfo");if(info)info.textContent=t;const m=$("minfo");if(m)m.textContent=t}
 function renderSheet(){
   const st=S(),n=navIdx(),own=n>=0&&n===target&&n!==nextIdx(),tot=st.length-1,cnt=st.filter((s,i)=>i>0&&done[id(day,i)]).length;
   ["t0","t1"].forEach((t,i)=>$(t).setAttribute("aria-selected",String(i===day)));
@@ -219,10 +246,13 @@ function renderSheet(){
    :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Terug naar het hotel</a></div>`;
   if(nx)$("navgo").onclick=()=>{if(mode===0)setMode(1);else updateNav(true)};
   if(own)$("backroute").onclick=()=>{clearTarget();lastNav=null;render()};
-  $("list").innerHTML=st.map((s,i)=>{const dn=i>0&&done[id(day,i)];return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""}">
+  $("list").innerHTML=st.map((s,i)=>{const dn=i>0&&done[id(day,i)],op=isOpen(i,n);return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""} ${op?"open":""}">
    ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
-   <div><h3>${esc(s.n)}</h3><div class="meta">${esc(s.t)} · ${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
-   ${i===0?"":`<div class="links"><button class="btn" data-show="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div></li>`}).join("");
+   <div><button class="tog" data-tog="${i}" aria-expanded="${op}"><h3>${esc(s.n)}</h3><span class="tm">${esc(s.t)}</span><span class="car" aria-hidden="true"></span></button>
+   <div class="body"><div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
+   ${i===0?"":`<div class="links"><button class="btn" data-show="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div></div></li>`}).join("");
+  $("allbtn").textContent=st.every((x,i)=>isOpen(i,n))?"Alles dichtklappen":"Alles openklappen";
+  setMini(nx?`<b>${esc(nx.n)}</b><span id="minfo">${own?"Gekozen bestemming":"Volgende stop "+n+" van "+tot}</span>`:"<b>Alles gezien!</b>");
 }
 function render(){renderSheet();drawPins();if(me)updateNav(true);else if(navLine){map.removeLayer(navLine);navLine=null}}
 
@@ -232,18 +262,18 @@ async function updateNav(force){
   const s=S()[n],crow=dist(me,[s.a,s.o]);
   if(crow<40&&!asked[id(day,n)]){asked[id(day,n)]=1;showToast(n)}
   const now=Date.now();
-  if(!force&&lastNav&&dist(lastNav.p,me)<35&&lastNav.n===n+"/"+day&&now-navTimer<60000){if(info)info.textContent=`${fmt(lastNav.m)} · ~${Math.max(1,Math.round(lastNav.m/80))} min lopen`;return}
+  if(!force&&lastNav&&dist(lastNav.p,me)<35&&lastNav.n===n+"/"+day&&now-navTimer<60000){setInfo(`${fmt(lastNav.m)} · ~${Math.max(1,Math.round(lastNav.m/80))} min lopen`);return}
   navTimer=now;const key=n+"/"+day;
   try{
     const r=await route([me,[s.a,s.o]]);
     if(navLine)map.removeLayer(navLine);
     navLine=L.polyline(r.ll,{color:"#c8452c",weight:7,opacity:.9}).addTo(map);
     lastNav={p:me.slice(),n:key,m:r.m};
-    if(info)info.textContent=`${fmt(r.m)} · ~${Math.max(1,Math.round(r.m/80))} min lopen`;
+    setInfo(`${fmt(r.m)} · ~${Math.max(1,Math.round(r.m/80))} min lopen`);
   }catch(e){
     if(navLine)map.removeLayer(navLine);
     navLine=L.polyline([me,[s.a,s.o]],{color:"#c8452c",weight:5,dashArray:"6 8"}).addTo(map);
-    if(info)info.textContent=`${fmt(crow)} hemelsbreed (geen looproute beschikbaar)`;
+    setInfo(`${fmt(crow)} hemelsbreed (geen looproute beschikbaar)`);
   }
   if(force&&mode===1)map.fitBounds(navLine.getBounds(),{padding:[40,40],maxZoom:17});
 }
@@ -342,10 +372,26 @@ map.on("rotate",paintCone);
 
 map.on("dragstart",()=>{if(mode){mode=0;paintButton();flashLabel(LABELS[0]);if(canRotate&&map.getBearing())map.resetNorth({duration:.4})}});
 $("fit").onclick=()=>{mode=0;paintButton();if(canRotate&&map.getBearing())map.setBearing(0);fitDay()};
+const MAXI=['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>'];
+function setFull(f){
+  document.body.classList.toggle("full",f);
+  const b=$("max");b.innerHTML=MAXI[f?1:0];b.setAttribute("aria-pressed",String(f));b.title=b.ariaLabel=f?"Kaart verkleinen":"Kaart schermvullend";
+  setTimeout(()=>{map.invalidateSize();if(mode&&me)map.setView(me,map.getZoom(),{animate:false})},60);
+  try{localStorage.setItem(KEY+"-full",f?"1":"")}catch(e){}
+}
+$("max").onclick=()=>setFull(!document.body.classList.contains("full"));
+$("mini").onclick=()=>setFull(false);
+$("allbtn").onclick=()=>{const n=navIdx(),all=S().every((x,i)=>isOpen(i,n));S().forEach((x,i)=>openState[day+"-"+i]=!all);renderSheet()};
+let wasFull=false;try{wasFull=localStorage.getItem(KEY+"-full")==="1"}catch(e){}
+setFull(wasFull);
 paintButton();
 $("list").addEventListener("click",e=>{
   const b=e.target.closest(".chk[data-i]");
   if(b){const i=+b.dataset.i,k=id(day,i);if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render();return}
+  const tg=e.target.closest("[data-tog]");
+  if(tg){const i=+tg.dataset.tog,li=tg.closest("li"),op=!li.classList.contains("open");openState[day+"-"+i]=op;li.classList.toggle("open",op);tg.setAttribute("aria-expanded",String(op));
+    const n=navIdx();$("allbtn").textContent=S().every((x,j)=>isOpen(j,n))?"Alles dichtklappen":"Alles openklappen";return}
   const sh=e.target.closest("[data-show]");
   if(sh){const i=+sh.dataset.show,s=S()[i];
     target=i;saveTarget();lastNav=null;

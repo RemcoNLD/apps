@@ -101,6 +101,7 @@ li p{margin:0 0 6px;font-size:14px}
   <li>Het is licht van ongeveer 9:20 tot 15:20. Kust en uitkijkpunten liggen in het daglicht.</li>
   <li>De locatieknop heeft drie standen: <b>uit</b> → <b>volgen</b> (noorden boven) → <b>kompas</b> (de kaart draait mee met waar je telefoon naar wijst). De rode lijn is de looproute naar de volgende stop.</li>
   <li>Kompas op iPhone: bij de eerste keer vraagt Safari om toegang tot "beweging en richting". Tik op Sta toe.</li>
+  <li>Wil je afwijken? Tik bij een stop op <b>Op kaart</b>. De looproute gaat dan naar die stop, totdat je hem afvinkt of op "Terug naar route" tikt.</li>
   <li>Kom je binnen 40 m van een stop, dan vraagt de app of je hem wilt afvinken.</li>
   <li>Looproutes komen van OpenStreetMap (routing.openstreetmap.de). Zonder internet zie je rechte lijnen.</li>
  </ul></div>
@@ -178,6 +179,12 @@ const stopsLayer=L.layerGroup().addTo(map);
 
 const S=()=>DAYS[day].stops;
 const nextIdx=()=>S().findIndex((s,i)=>i>0&&!done[id(day,i)]);
+/* Gekozen bestemming (via "Op kaart"): heeft voorrang op de volgende stop tot je hem afvinkt of terug naar de route gaat. */
+let target=null;
+try{const t=JSON.parse(localStorage.getItem(KEY+"-target"));if(t&&t.d===day)target=t.i}catch(e){}
+const saveTarget=()=>{try{localStorage.setItem(KEY+"-target",JSON.stringify(target===null?null:{d:day,i:target}))}catch(e){}};
+const navIdx=()=>(target!==null&&target<S().length&&!done[id(day,target)])?target:nextIdx();
+const clearTarget=()=>{target=null;saveTarget()};
 
 async function drawDay(){
   if(dayLine)map.removeLayer(dayLine);
@@ -193,7 +200,7 @@ async function drawDay(){
   dayLine.bringToBack();
 }
 function drawPins(){
-  stopsLayer.clearLayers();const n=nextIdx();
+  stopsLayer.clearLayers();const n=navIdx();
   pins=S().map((s,i)=>{const cls=i===0?"home":(done[id(day,i)]?"done":(i===n?"cur":""));
     const m=L.marker([s.a,s.o],{icon:L.divIcon({className:"pin "+cls,html:`<div>${i===0?"H":i}</div>`,iconSize:i===n?[36,36]:[30,30]}),zIndexOffset:i===n?1000:0,title:s.n}).addTo(stopsLayer);
     m.on("click",()=>{const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"center"})});
@@ -202,15 +209,16 @@ function drawPins(){
 function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[30,30]})}
 
 function renderSheet(){
-  const st=S(),n=nextIdx(),tot=st.length-1,cnt=st.filter((s,i)=>i>0&&done[id(day,i)]).length;
+  const st=S(),n=navIdx(),own=n>=0&&n===target&&n!==nextIdx(),tot=st.length-1,cnt=st.filter((s,i)=>i>0&&done[id(day,i)]).length;
   ["t0","t1"].forEach((t,i)=>$(t).setAttribute("aria-selected",String(i===day)));
   $("ptxt").textContent=`${cnt} / ${tot} gezien`;$("pbar").style.width=(cnt/tot*100)+"%";
   if(!$("km").textContent)$("km").textContent=DAYS[day].km;
   const nx=n<0?null:st[n];
-  $("next").innerHTML=nx?`<small>Volgende stop · ${n} van ${tot} · ${esc(nx.t)}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
-   <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google Maps</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a></div>`
+  $("next").innerHTML=nx?`<small>${own?`Gekozen bestemming · stop ${n}`:`Volgende stop · ${n} van ${tot} · ${esc(nx.t)}`}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
+   <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google Maps</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a>${own?`<button class="btn alt" id="backroute">Terug naar route</button>`:""}</div>`
    :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Terug naar het hotel</a></div>`;
   if(nx)$("navgo").onclick=()=>{if(mode===0)setMode(1);else updateNav(true)};
+  if(own)$("backroute").onclick=()=>{clearTarget();lastNav=null;render()};
   $("list").innerHTML=st.map((s,i)=>{const dn=i>0&&done[id(day,i)];return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""}">
    ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
    <div><h3>${esc(s.n)}</h3><div class="meta">${esc(s.t)} · ${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
@@ -219,7 +227,7 @@ function renderSheet(){
 function render(){renderSheet();drawPins();if(me)updateNav(true);else if(navLine){map.removeLayer(navLine);navLine=null}}
 
 async function updateNav(force){
-  const n=nextIdx(),info=$("navinfo");
+  const n=navIdx(),info=$("navinfo");
   if(n<0||!me){if(navLine){map.removeLayer(navLine);navLine=null}return}
   const s=S()[n],crow=dist(me,[s.a,s.o]);
   if(crow<40&&!asked[id(day,n)]){asked[id(day,n)]=1;showToast(n)}
@@ -243,7 +251,7 @@ function showToast(n){
   const t=$("toast"),s=S()[n];
   t.innerHTML=`Je bent bij <b>${esc(s.n)}</b>.<br><button id="tok">Afvinken</button> <button id="tno" style="background:transparent;color:#fff;border:1px solid #fff">Nog niet</button>`;
   t.classList.add("show");
-  $("tok").onclick=()=>{done[id(day,n)]=true;save();t.classList.remove("show");render()};
+  $("tok").onclick=()=>{done[id(day,n)]=true;if(target===n)clearTarget();save();t.classList.remove("show");render()};
   $("tno").onclick=()=>t.classList.remove("show");
 }
 
@@ -337,13 +345,18 @@ $("fit").onclick=()=>{mode=0;paintButton();if(canRotate&&map.getBearing())map.se
 paintButton();
 $("list").addEventListener("click",e=>{
   const b=e.target.closest(".chk[data-i]");
-  if(b){const k=id(day,+b.dataset.i);if(done[k])delete done[k];else done[k]=true;save();render();return}
+  if(b){const i=+b.dataset.i,k=id(day,i);if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render();return}
   const sh=e.target.closest("[data-show]");
-  if(sh){const s=S()[+sh.dataset.show];mode=0;paintButton();if(canRotate&&map.getBearing())map.setBearing(0);map.setView([s.a,s.o],17);pins[+sh.dataset.show].openTooltip()}
+  if(sh){const i=+sh.dataset.show,s=S()[i];
+    target=i;saveTarget();lastNav=null;
+    if(canRotate&&map.getBearing())map.setBearing(0);
+    if(me&&watch!==null){mode=1;paintButton();render()}
+    else{mode=0;paintButton();render();map.setView([s.a,s.o],17);pins[i].openTooltip();quickMsg("Bestemming gekozen. Tik op de locatieknop voor de looproute hierheen.")}
+    $("next").scrollIntoView({behavior:"smooth",block:"start"})}
 });
-const setDay=d=>{day=d;save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
+const setDay=d=>{day=d;target=null;saveTarget();save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
 $("t0").onclick=()=>setDay(0);$("t1").onclick=()=>setDay(1);
-$("reset").onclick=()=>{Object.keys(done).forEach(k=>{if(k.startsWith(day+"-"))delete done[k]});asked={};save();render()};
+$("reset").onclick=()=>{Object.keys(done).forEach(k=>{if(k.startsWith(day+"-"))delete done[k]});asked={};clearTarget();save();render()};
 render();drawDay();fitDay();
 }
 </script>

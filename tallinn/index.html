@@ -59,6 +59,19 @@ li.open{align-items:start}
 .pp small{color:#5b6b77;font-size:12px}.pp b{display:block;font-family:Archivo;font-size:17px;margin:2px 0 4px}.pp p{margin:0 0 8px}
 .pb{display:flex;flex-wrap:wrap;gap:6px}.pb .btn{min-height:40px;padding:0 12px;font-size:13px;background:#f3f6f8;border:1px solid #e3e8ec;color:#10202c}
 .pb .btn.pri{background:#c8452c;border-color:#c8452c;color:#fff;flex:1 1 100%}.pb .btn[disabled]{opacity:.6}
+.replan{display:block;width:100%;margin:14px 0 0;min-height:48px;border-radius:999px;border:0;background:var(--sea);color:#fff;font-weight:600;font-size:15px}
+.plan{position:fixed;inset:0;z-index:2000;background:rgba(5,15,25,.55);display:flex;align-items:flex-end;justify-content:center}
+.plan[hidden]{display:none}
+.pbox{background:var(--bg);color:var(--ink);width:100%;max-width:560px;max-height:92vh;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 16px)}
+.pbox h2{font-size:22px}.psub{font-size:14px;color:var(--mute);margin:6px 0 10px}
+.pbox h3{font-size:14px;margin:14px 0 4px;color:var(--mute);font-family:Inter,sans-serif;font-weight:600}
+.pitem{display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 2px;border-bottom:1px solid var(--line);font-size:15px;cursor:pointer}
+.pitem input{width:22px;height:22px;accent-color:var(--roof);flex:none}
+.pitem span{flex:1}.pitem small{color:var(--mute);font-size:12px}
+.psum{margin:12px 0;padding:10px 12px;border-radius:12px;background:var(--card);font-size:14px}
+.psum b{font-size:16px}.psum .warn{color:var(--roof);font-weight:600}
+.pact{display:flex;gap:8px}.pact .btn{flex:1;background:var(--card);border:1px solid var(--line);color:var(--ink)}.pact .btn.pri{background:var(--roof);border-color:var(--roof);color:#fff}
+.prestore{margin-top:10px;width:100%;background:transparent;border:1px solid var(--line);color:var(--mute);border-radius:999px;min-height:44px}
 #mini{display:none;position:absolute;z-index:550;left:10px;right:70px;bottom:calc(env(safe-area-inset-bottom) + 14px);background:var(--roof);color:#fff;border-radius:12px;padding:8px 12px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #mini b{display:block;font-family:Archivo;font-size:16px}
 body.full header,body.full .sheet{display:none}
@@ -104,8 +117,8 @@ li p{margin:0 0 6px;font-size:14px}
 <header>
  <div class="top"><h1>Tallinn te voet</h1></div>
  <div class="tabs" role="tablist">
-  <button role="tab" id="t0" aria-selected="true"><b>Dag 1 · vr 18 dec</b>Oude stad, haven, Telliskivi</button>
-  <button role="tab" id="t1" aria-selected="false"><b>Dag 2 · zo 20 dec</b>Kadriorg &amp; kust naar Pirita</button>
+  <button role="tab" id="t0" aria-selected="true"><b>Dag 1 · vr 18 dec</b><span>Oude stad, haven, Telliskivi</span></button>
+  <button role="tab" id="t1" aria-selected="false"><b>Dag 2 · zo 20 dec</b><span>Kadriorg &amp; kust naar Pirita</span></button>
  </div>
 </header>
 <div class="mapwrap">
@@ -131,7 +144,18 @@ li p{margin:0 0 6px;font-size:14px}
   <li>Kom je binnen 40 m van een stop, dan vraagt de app of je hem wilt afvinken.</li>
   <li>Looproutes komen van OpenStreetMap (routing.openstreetmap.de). Zonder internet zie je rechte lijnen.</li>
  </ul></div>
+ <button class="replan" id="replanbtn">Dag opnieuw plannen</button>
  <button class="reset" id="reset">Vinkjes van deze dag wissen</button>
+</div>
+<div id="plan" class="plan" role="dialog" aria-modal="true" aria-labelledby="plant" hidden>
+ <div class="pbox">
+  <h2 id="plant">Dag opnieuw plannen</h2>
+  <p class="psub">Kies wat je deze dag wilt doen. Alles wat nog niet is afgevinkt staat hier, van alle dagen. De app zet het in de kortste wandelvolgorde vanaf het hotel. Buitenplekken komen vroeg, de avondmarkt komt als laatste.</p>
+  <div id="pool"></div>
+  <div class="psum" id="psum"></div>
+  <div class="pact"><button class="btn pri" id="pgo">Plan maken</button><button class="btn" id="pcancel">Annuleren</button></div>
+  <button class="prestore" id="prestore" hidden>Oorspronkelijke dag herstellen</button>
+ </div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet-rotate@0.6.2/dist/leaflet-rotate.js"></script>
@@ -203,13 +227,25 @@ const canRotate=typeof map.setBearing==="function";
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
 const stopsLayer=L.layerGroup().addTo(map);
 
-const S=()=>DAYS[day].stops;
-const nextIdx=()=>S().findIndex((s,i)=>i>0&&!done[id(day,i)]);
+/* Elke stop heeft een vaste sleutel (k = "oorspronkelijke dag-nummer"), zodat vinkjes kloppen ook als een stop naar een andere dag verhuist. */
+const ALL={};DAYS.forEach((D,d)=>D.stops.forEach((st,i)=>{st.k=d+"-"+i;st.day=d;ALL[st.k]=st}));
+const DATES=["vr 18 dec","zo 20 dec"];
+const TABSUB=["Oude stad, haven, Telliskivi","Kadriorg & kust naar Pirita"];
+let plans={};try{plans=JSON.parse(localStorage.getItem(KEY+"-plans"))||{}}catch(e){plans={}}
+const savePlans=()=>{try{localStorage.setItem(KEY+"-plans",JSON.stringify(plans))}catch(e){}};
+const planFor=d=>{const P=plans[d];return Array.isArray(P)&&P.length&&P.every(x=>ALL[x.k])?P:null};
+function S(){
+  const P=planFor(day);if(!P)return DAYS[day].stops;
+  const h=Object.assign({},DAYS[day].stops[0],{d:"Opnieuw gepland vanaf het hotel."});
+  return [h,...P.map(x=>Object.assign({},ALL[x.k],{t:x.t}))];
+}
+const isDone=i=>i>0&&!!done[S()[i].k];
+const nextIdx=()=>S().findIndex((s,i)=>i>0&&!isDone(i));
 /* Gekozen bestemming (via "Op kaart"): heeft voorrang op de volgende stop tot je hem afvinkt of terug naar de route gaat. */
 let target=null;
 try{const t=JSON.parse(localStorage.getItem(KEY+"-target"));if(t&&t.d===day)target=t.i}catch(e){}
 const saveTarget=()=>{try{localStorage.setItem(KEY+"-target",JSON.stringify(target===null?null:{d:day,i:target}))}catch(e){}};
-const navIdx=()=>(target!==null&&target<S().length&&!done[id(day,target)])?target:nextIdx();
+const navIdx=()=>(target!==null&&target>0&&target<S().length&&!isDone(target))?target:nextIdx();
 const clearTarget=()=>{target=null;saveTarget()};
 
 async function drawDay(){
@@ -227,7 +263,7 @@ async function drawDay(){
 }
 function drawPins(){
   stopsLayer.clearLayers();const n=navIdx();
-  pins=S().map((s,i)=>{const cls=i===0?"home":(done[id(day,i)]?"done":(i===n?"cur":""));
+  pins=S().map((s,i)=>{const cls=i===0?"home":(isDone(i)?"done":(i===n?"cur":""));
     const m=L.marker([s.a,s.o],{icon:L.divIcon({className:"pin "+cls,html:`<div>${i===0?"H":i}</div>`,iconSize:i===n?[36,36]:[30,30]}),zIndexOffset:i===n?1000:0,title:s.n}).addTo(stopsLayer);
     m.bindPopup(()=>popHtml(i),{className:"pop",maxWidth:280,minWidth:220,offset:[0,-10],autoPanPaddingTopLeft:[10,60],autoPanPaddingBottomRight:[70,80]});
     m.on("click",()=>{if(!document.body.classList.contains("full")){const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"nearest"})}});
@@ -237,14 +273,14 @@ function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[
 
 /* Pop-up bij een bolletje op de kaart: ook bruikbaar in schermvullende stand. */
 function popHtml(i){
-  const s=S()[i],dn=i>0&&done[id(day,i)],isT=i===navIdx();
+  const s=S()[i],dn=isDone(i),isT=i===navIdx();
   return `<div class="pp"><small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
   ${i===0?`<div class="pb"><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Navigeer (Google)</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`:
   `<div class="pb"><button class="btn pri" data-pgo="${i}"${isT&&me?" disabled":""}>${isT&&me?"Route staat al hierheen":"Navigeer hierheen"}</button>
   <button class="btn" data-pdone="${i}">${dn?"Niet gezien":"Afvinken"}</button>
   <a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div>`;
 }
-function toggleDone(i){const k=id(day,i);if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render()}
+function toggleDone(i){const k=S()[i].k;if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render()}
 function chooseTarget(i,fromMap){
   const s=S()[i];target=i;saveTarget();lastNav=null;
   if(canRotate&&map.getBearing()&&mode!==2)map.setBearing(0);
@@ -262,17 +298,17 @@ const isOpen=(i,n)=>openState[day+"-"+i]!==undefined?openState[day+"-"+i]:i===n;
 function setMini(h){$("mini").innerHTML=h}
 function setInfo(t){const info=$("navinfo");if(info)info.textContent=t;const m=$("minfo");if(m)m.textContent=t}
 function renderSheet(){
-  const st=S(),n=navIdx(),own=n>=0&&n===target&&n!==nextIdx(),tot=st.length-1,cnt=st.filter((s,i)=>i>0&&done[id(day,i)]).length;
-  ["t0","t1"].forEach((t,i)=>$(t).setAttribute("aria-selected",String(i===day)));
+  const st=S(),n=navIdx(),own=n>=0&&n===target&&n!==nextIdx(),tot=st.length-1,cnt=st.filter((s,i)=>isDone(i)).length;
+  ["t0","t1"].forEach((t,i)=>{$(t).setAttribute("aria-selected",String(i===day));$(t).querySelector("span").textContent=planFor(i)?"Opnieuw gepland · "+planFor(i).length+" stops":TABSUB[i]});
   $("ptxt").textContent=`${cnt} / ${tot} gezien`;$("pbar").style.width=(cnt/tot*100)+"%";
-  if(!$("km").textContent)$("km").textContent=DAYS[day].km;
+  if(!$("km").textContent)$("km").textContent=planFor(day)?"nieuw plan":DAYS[day].km;
   const nx=n<0?null:st[n];
   $("next").innerHTML=nx?`<small>${own?`Gekozen bestemming · stop ${n}`:`Volgende stop · ${n} van ${tot} · ${esc(nx.t)}`}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
    <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google Maps</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a>${own?`<button class="btn alt" id="backroute">Terug naar route</button>`:""}</div>`
    :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Terug naar het hotel</a></div>`;
   if(nx)$("navgo").onclick=()=>{if(mode===0)setMode(1);else updateNav(true)};
   if(own)$("backroute").onclick=()=>{clearTarget();lastNav=null;render()};
-  $("list").innerHTML=st.map((s,i)=>{const dn=i>0&&done[id(day,i)],op=isOpen(i,n);return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""} ${op?"open":""}">
+  $("list").innerHTML=st.map((s,i)=>{const dn=isDone(i),op=isOpen(i,n);return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""} ${op?"open":""}">
    ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
    <div><button class="tog" data-tog="${i}" aria-expanded="${op}"><h3>${esc(s.n)}</h3><span class="tm">${esc(s.t)}</span><span class="car" aria-hidden="true"></span></button>
    <div class="body"><div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
@@ -286,7 +322,7 @@ async function updateNav(force){
   const n=navIdx(),info=$("navinfo");
   if(n<0||!me){if(navLine){map.removeLayer(navLine);navLine=null}return}
   const s=S()[n],crow=dist(me,[s.a,s.o]);
-  if(crow<40&&!asked[id(day,n)]){asked[id(day,n)]=1;showToast(n)}
+  if(crow<40&&!asked[s.k]){asked[s.k]=1;showToast(n)}
   const now=Date.now();
   if(!force&&lastNav&&dist(lastNav.p,me)<35&&lastNav.n===n+"/"+day&&now-navTimer<60000){setInfo(`${fmt(lastNav.m)} · ~${Math.max(1,Math.round(lastNav.m/80))} min lopen`);return}
   navTimer=now;const key=n+"/"+day;
@@ -307,7 +343,7 @@ function showToast(n){
   const t=$("toast"),s=S()[n];
   t.innerHTML=`Je bent bij <b>${esc(s.n)}</b>.<br><button id="tok">Afvinken</button> <button id="tno" style="background:transparent;color:#fff;border:1px solid #fff">Nog niet</button>`;
   t.classList.add("show");
-  $("tok").onclick=()=>{done[id(day,n)]=true;if(target===n)clearTarget();save();t.classList.remove("show");render()};
+  $("tok").onclick=()=>{done[S()[n].k]=true;if(target===n)clearTarget();save();t.classList.remove("show");render()};
   $("tno").onclick=()=>t.classList.remove("show");
 }
 
@@ -422,9 +458,61 @@ $("list").addEventListener("click",e=>{
   if(sh){const i=+sh.dataset.show;chooseTarget(i,false);if(!me||watch===null)pins[i].openPopup();
     $("next").scrollIntoView({behavior:"smooth",block:"start"})}
 });
+/* ---- Herplannen ---- */
+const hm=m=>{m=Math.round(m);return String(Math.floor(m/60)%24).padStart(2,"0")+":"+String(m%60).padStart(2,"0")};
+const dwell=st=>st.g.includes("pauze")?60:st.g.includes("€ optioneel")?40:st.g.includes("binnen")?30:15;
+const isEve=st=>/^Avond/.test(st.n);
+const pt=st=>[st.a,st.o];
+function order(keys){
+  const H=pt(DAYS[day].stops[0]);
+  const normal=keys.filter(k=>!isEve(ALL[k])),eve=keys.filter(k=>isEve(ALL[k]));
+  // dichtstbijzijnde eerst, daarna 2-opt verbeteren (start vast bij het hotel)
+  let path=[],left=normal.slice(),cur=H;
+  while(left.length){let bi=0,bd=1e12;left.forEach((k,i)=>{const d=dist(cur,pt(ALL[k]));if(d<bd){bd=d;bi=i}});cur=pt(ALL[left[bi]]);path.push(left.splice(bi,1)[0])}
+  const P=()=>[H,...path.map(k=>pt(ALL[k]))];
+  let improved=true,guard=0;
+  while(improved&&guard++<60){improved=false;const pts=P();
+    for(let i=1;i<pts.length-1;i++)for(let j=i+1;j<pts.length;j++){
+      const a=pts[i-1],b=pts[i],c=pts[j],d=pts[j+1];
+      const before=dist(a,b)+(d?dist(c,d):0),after=dist(a,c)+(d?dist(b,d):0);
+      if(after+1<before){path=[...path.slice(0,i-1),...path.slice(i-1,j).reverse(),...path.slice(j)];improved=true;break}
+    }}
+  path.push(...eve);
+  // tijden schatten: lopen ~4,8 km/u met 30% omweg, plus verblijf per stop
+  const now=new Date(),isToday=now.getFullYear()===2026&&now.getMonth()===11&&now.getDate()===[18,20][day];
+  let t=9*60+30;if(isToday){const m=now.getHours()*60+now.getMinutes()+10;if(m>t)t=m}
+  let p=H,meters=0,dark=0;
+  const out=path.map(k=>{const st=ALL[k],d=dist(p,pt(st))*1.3;meters+=d;t+=d/80;if(isEve(st)&&t<17*60)t=17*60;
+    if(t>15.5*60&&st.g.includes("buiten")&&!isEve(st))dark++;const r={k,t:hm(t)};t+=dwell(st);p=pt(st);return r});
+  return {list:out,meters,end:hm(t),dark};
+}
+function openPlan(){
+  const P=planFor(day),pre=new Set(P?P.map(x=>x.k):DAYS[day].stops.slice(1).map(x=>x.k));
+  const groups=DAYS.map((D,d)=>({d,items:D.stops.slice(1).filter(x=>!done[x.k])})).filter(g=>g.items.length);
+  groups.sort((a,b)=>(a.d===day?-1:0)-(b.d===day?-1:0));
+  $("pool").innerHTML=groups.length?groups.map(g=>`<h3>Nog open van ${esc(DATES[g.d])}${g.d===day?" (deze dag)":""}</h3>`+g.items.map(x=>`<label class="pitem"><input type="checkbox" value="${x.k}" ${pre.has(x.k)?"checked":""}><span>${esc(x.n)}</span><small>${esc(x.g.filter(t=>t!=="gratis").join(" · "))}</small></label>`).join("")).join(""):"<p>Alles is al afgevinkt. Goed bezig!</p>";
+  $("plant").textContent=`Dag ${day+1} (${DATES[day]}) opnieuw plannen`;
+  $("prestore").hidden=!P;
+  updSum();$("plan").hidden=false;
+}
+const picked=()=>[...$("pool").querySelectorAll("input:checked")].map(x=>x.value);
+function updSum(){
+  const ks=picked();if(!ks.length){$("psum").innerHTML="Kies minstens één stop.";$("pgo").disabled=true;return}
+  $("pgo").disabled=false;const r=order(ks),km=r.meters/1000;
+  $("psum").innerHTML=`<b>${ks.length} stops · ±${km.toFixed(1).replace(".",",")} km lopen</b><br>Start ${esc(r.list.length?"vanaf het hotel":"")} · klaar rond ${r.end}`+
+   (km>15?`<br><span class="warn">Dat is veel lopen. Haal een paar stops weg of pak voor een stuk een Uber.</span>`:"")+
+   (r.dark?`<br><span class="warn">${r.dark} buitenstop${r.dark>1?"s vallen":" valt"} na zonsondergang (±15:20).</span>`:"");
+}
+$("pool").addEventListener("change",updSum);
+$("pcancel").onclick=()=>{$("plan").hidden=true};
+$("plan").addEventListener("click",e=>{if(e.target===$("plan"))$("plan").hidden=true});
+$("pgo").onclick=()=>{const r=order(picked());plans[day]=r.list;savePlans();applyPlan("Nieuw plan gemaakt: "+r.list.length+" stops vanaf het hotel.")};
+$("prestore").onclick=()=>{delete plans[day];savePlans();applyPlan("Oorspronkelijke dag hersteld.")};
+function applyPlan(msg){$("plan").hidden=true;target=null;saveTarget();openState={};lastNav=null;asked={};$("km").textContent="";map.closePopup();render();drawDay();fitDay();quickMsg(msg)}
+$("replanbtn").onclick=openPlan;
 const setDay=d=>{day=d;target=null;saveTarget();save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
 $("t0").onclick=()=>setDay(0);$("t1").onclick=()=>setDay(1);
-$("reset").onclick=()=>{Object.keys(done).forEach(k=>{if(k.startsWith(day+"-"))delete done[k]});asked={};clearTarget();save();render()};
+$("reset").onclick=()=>{S().forEach(x=>delete done[x.k]);asked={};clearTarget();save();render()};
 render();drawDay();fitDay();
 }
 </script>

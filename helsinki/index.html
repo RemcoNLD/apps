@@ -141,7 +141,7 @@ li p{margin:0 0 6px;font-size:14px}
  <div class="note"><b>Goed om te weten</b><ul>
   <li>Het is licht van ongeveer 9:25 tot 15:15. Daarom gaat Suomenlinna eerst, in het daglicht. De stad en de kerstmarkt zijn ook in het donker sfeervol.</li>
   <li><b>Ferry terug om 19:30.</b> Check-in voor voetgangers sluit 30 minuten vooraf, boarden 20 minuten vooraf. Plan om uiterlijk 18:45 bij West Terminal 2 te zijn. Tram 7 en 9 stoppen voor de deur.</li>
-  <li>De afstand op de kaart telt de pont naar Suomenlinna mee (±2,5 km over het water).</li>
+  <li>De afstand boven de lijst is de hele route, inclusief de pont (±7 km heen en terug over het water) en de stukken van en naar de terminal. Neem je daarvoor de tram, dan loop je zelf ±11 km.</li>
   <li>De locatieknop heeft drie standen: <b>uit</b> → <b>volgen</b> (noorden boven) → <b>kompas</b> (de kaart draait mee met waar je telefoon naar wijst). De rode lijn is de looproute naar de volgende stop.</li>
   <li>Kompas op iPhone: bij de eerste keer vraagt Safari om toegang tot "beweging en richting". Tik op Sta toe.</li>
   <li>Wil je afwijken? Tik bij een stop op <b>Op kaart</b>. De looproute gaat dan naar die stop, totdat je hem afvinkt of op "Terug naar route" tikt.</li>
@@ -168,8 +168,8 @@ li p{margin:0 0 6px;font-size:14px}
 {
 const HOTEL={n:"West Terminal 2",a:60.1502063,o:24.9149302};
 const DAYS=[
-{km:"~13 km",stops:[
-{n:"Start: West Terminal 2",t:"09:30",a:60.1502063,o:24.9149302,d:"Aankomst met de Tallink-ferry om ±09:30. Tram 7 of 9 stopt voor de deur. Lopen naar de Kauppatori duurt ±35 min, langs het water.",g:["start"]},
+{km:"~11 km lopen + tram & pont",stops:[
+{n:"Start: West Terminal 2",t:"09:30",a:60.1502063,o:24.9149302,d:"Aankomst met de Tallink-ferry om ±09:30. Neem tram 7 of 9 vanaf de halte voor de deur naar het centrum. Lopen naar de Kauppatori kan ook (±3,6 km, 45 min), maar dan wordt het een lange dag.",g:["start"]},
 {n:"Kauppatori – pont naar Suomenlinna",t:"10:15",a:60.1676653,o:24.9536778,d:"De pont vertrekt aan de oostkant van het plein, tegenover het presidentieel paleis, en doet er ±15 min over. Een AB-kaartje kost €3,30 en is 90 min geldig (automaat bij de pier of de HSL-app). In het winterweekend vaart hij ongeveer van 10 tot 18 uur, elke 40–60 min. Check de vertrektijd in de HSL-app.",g:["buiten","€ pont"]},
 {n:"Suomenlinna – hoofdpier",t:"10:45",a:60.1475,o:24.9869,d:"Aankomst bij de roze kazerne aan de pier. Volg de blauwe route over de eilanden naar het zuiden.",g:["buiten","gratis"]},
 {n:"Suomenlinna-kerk",t:"11:00",a:60.1459,o:24.9877,d:"Garnizoenskerk die tegelijk vuurtoren is. Daarna over de brug naar de vestingwallen.",g:["buiten","gratis"]},
@@ -213,6 +213,9 @@ async function route(pts){
 
 const map=L.map("map",{zoomControl:false,rotate:true,bearing:0,touchRotate:false,rotateControl:false,shiftKeyRotate:false}).setView([60.168,24.945],13);
 const canRotate=typeof map.setBearing==="function";
+/* Kaart opnieuw meten als de lay-out verandert (lettertypes, kopbalk, schermvullend). */
+try{const ro=new ResizeObserver(()=>map.invalidateSize());ro.observe($("map"))}catch(e){}
+addEventListener("load",()=>map.invalidateSize());
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
 const stopsLayer=L.layerGroup().addTo(map);
 
@@ -246,7 +249,7 @@ async function drawDay(){
     const r=await route(pts);if(d!==day)return;
     map.removeLayer(dayLine);
     dayLine=L.polyline(r.ll,{color:"#12324a",weight:5,opacity:.55}).addTo(map);
-    $("km").textContent=fmt(r.m)+" lopen";
+    $("km").textContent=fmt(r.m)+" route incl. pont";
   }catch(e){}
   dayLine.bringToBack();
 }

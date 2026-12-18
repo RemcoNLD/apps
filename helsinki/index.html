@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#12324a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Helsinki te voet</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1a26);--ink:light-dark(#10202c,#eef3f7);--mute:light-dark(#5b6b77,#9fb0bd);--sea:#12324a;--roof:#c8452c;--line:light-dark(#e3e8ec,#1d3446);--card:light-dark(#f3f6f8,#102434)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+h1,h2,h3{font-family:Archivo,system-ui,sans-serif;line-height:1.1;margin:0}
+button,a.btn{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--roof);outline-offset:2px}
+header{background:var(--sea);color:#fff;padding:calc(env(safe-area-inset-top) + 8px) 12px 0}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.ferry{margin:-4px 0 8px;font-size:13px;color:#c9d7e2}.ferry b{color:#fff}
+.top h1{font-size:20px;flex:1}
+.tabs{display:flex;gap:6px}
+.tabs button{flex:1;border:0;border-radius:10px 10px 0 0;padding:8px 10px;min-height:44px;background:#1d4766;color:#dce7ef;text-align:start;font-size:13px}
+.tabs button b{display:block;font-family:Archivo;font-size:15px}
+.tabs button[aria-selected=true]{background:var(--bg);color:var(--ink)}
+#map{flex:1 1 55%;min-height:240px;background:#dde6ec}
+.sheet{flex:1 1 45%;overflow-y:auto;padding:12px 12px calc(env(safe-area-inset-bottom) + 16px);border-top:1px solid var(--line)}
+.next{background:var(--roof);color:#fff;border-radius:14px;padding:12px 14px;display:grid;gap:8px}
+.next small{font-size:13px;opacity:.92}
+.next h2{font-size:22px}
+.next .info{font-size:14px;font-weight:600}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 14px;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px;border:0}
+.next .btn{background:#fff;color:#7a2414}
+.next .btn.alt{background:transparent;color:#fff;border:2px solid #fff}
+.prog{display:flex;align-items:center;gap:10px;margin:12px 0 4px;font-size:13px;color:var(--mute)}
+.bar{flex:1;height:8px;border-radius:9px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--roof);width:0}
+ol{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px}
+li.done{opacity:.55}li.cur{box-shadow:0 0 0 2px var(--roof) inset;border-color:var(--roof)}
+.chk{width:44px;height:44px;border-radius:50%;border:2px solid var(--roof);background:transparent;color:var(--roof);font-family:Archivo;font-weight:800;font-size:16px;display:grid;place-items:center;padding:0}
+li.done .chk{background:var(--roof);color:#fff}
+li h3{font-size:17px;margin:0}
+.tog{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;cursor:pointer}
+.tog:focus-visible{outline:3px solid var(--roof);outline-offset:2px;border-radius:6px}
+.tog h3{flex:1}
+.tog .tm{font-size:12px;color:var(--mute);white-space:nowrap}
+.tog .car{width:10px;height:10px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg);margin:0 4px 4px 0;transition:transform .2s}
+li.open .tog .car{transform:rotate(-135deg);margin:4px 4px 0 0}
+li .body{display:none;padding-top:2px}
+li.open .body{display:block}
+li{align-items:center}
+li.open{align-items:start}
+.listbar{display:flex;justify-content:flex-end;margin-top:8px}
+.listbar button{background:transparent;border:0;color:var(--mute);font-size:13px;min-height:36px;padding:0 4px;text-decoration:underline}
+.pop .leaflet-popup-content{margin:12px 14px;color:#10202c;font:14px/1.4 Inter,system-ui,sans-serif}
+.pp small{color:#5b6b77;font-size:12px}.pp b{display:block;font-family:Archivo;font-size:17px;margin:2px 0 4px}.pp p{margin:0 0 8px}
+.pb{display:flex;flex-wrap:wrap;gap:6px}.pb .btn{min-height:40px;padding:0 12px;font-size:13px;background:#f3f6f8;border:1px solid #e3e8ec;color:#10202c}
+.pb .btn.pri{background:#c8452c;border-color:#c8452c;color:#fff;flex:1 1 100%}.pb .btn[disabled]{opacity:.6}
+.replan{display:block;width:100%;margin:14px 0 0;min-height:48px;border-radius:999px;border:0;background:var(--sea);color:#fff;font-weight:600;font-size:15px}
+.plan{position:fixed;inset:0;z-index:2000;background:rgba(5,15,25,.55);display:flex;align-items:flex-end;justify-content:center}
+.plan[hidden]{display:none}
+.pbox{background:var(--bg);color:var(--ink);width:100%;max-width:560px;max-height:92vh;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 16px)}
+.pbox h2{font-size:22px}.psub{font-size:14px;color:var(--mute);margin:6px 0 10px}
+.pbox h3{font-size:14px;margin:14px 0 4px;color:var(--mute);font-family:Inter,sans-serif;font-weight:600}
+.pitem{display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 2px;border-bottom:1px solid var(--line);font-size:15px;cursor:pointer}
+.pitem input{width:22px;height:22px;accent-color:var(--roof);flex:none}
+.pitem span{flex:1}.pitem small{color:var(--mute);font-size:12px}
+.psum{margin:12px 0;padding:10px 12px;border-radius:12px;background:var(--card);font-size:14px}
+.psum b{font-size:16px}.psum .warn{color:var(--roof);font-weight:600}
+.pact{display:flex;gap:8px}.pact .btn{flex:1;background:var(--card);border:1px solid var(--line);color:var(--ink)}.pact .btn.pri{background:var(--roof);border-color:var(--roof);color:#fff}
+.prestore{margin-top:10px;width:100%;background:transparent;border:1px solid var(--line);color:var(--mute);border-radius:999px;min-height:44px}
+#mini{display:none;position:absolute;z-index:550;left:10px;right:70px;bottom:calc(env(safe-area-inset-bottom) + 14px);background:var(--roof);color:#fff;border-radius:12px;padding:8px 12px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#mini b{display:block;font-family:Archivo;font-size:16px}
+body.full header,body.full .sheet{display:none}
+body.full .mapwrap{flex:1 1 100%;height:100%}
+body.full #mini{display:block}
+body.full .fab{bottom:calc(env(safe-area-inset-bottom) + 14px)!important}
+body.full .toast{top:calc(env(safe-area-inset-top) + 10px)}
+.meta{font-size:12px;color:var(--mute);margin:2px 0 4px}
+li p{margin:0 0 6px;font-size:14px}
+.links{display:flex;flex-wrap:wrap;gap:6px}
+.links .btn{background:var(--card);border:1px solid var(--line);color:var(--ink);min-height:40px;font-size:13px}
+.tag{display:inline-block;font-size:11px;padding:0 7px;border-radius:9px;border:1px solid var(--line);margin-inline-end:4px}
+.note{margin:14px 0 4px;padding:12px;border-radius:12px;background:var(--card);font-size:13px}
+.note ul{margin:4px 0 0;padding-inline-start:18px}
+.note li{display:list-item;padding:2px 0;border:0;border-radius:0}
+.reset{margin:10px 0;background:transparent;border:1px solid var(--line);color:var(--mute);border-radius:999px;min-height:44px;padding:0 14px}
+.fab{position:absolute;z-index:500;right:10px;display:grid;gap:8px}
+.fab button{width:48px;height:48px;border-radius:50%;border:0;background:#fff;color:var(--sea);box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:20px;display:grid;place-items:center}
+.fab button.on{background:var(--sea);color:#fff}
+.mapwrap{position:relative;flex:1 1 55%;display:flex;min-height:240px}
+.mapwrap #map{flex:1}
+.toast{position:absolute;z-index:600;left:10px;right:70px;top:10px;background:var(--sea);color:#fff;border-radius:12px;padding:10px 12px;font-size:14px;display:none}
+.toast.show{display:block}
+.toast button{margin-top:6px;background:#fff;color:var(--sea);border:0;border-radius:999px;min-height:40px;padding:0 14px;font-weight:600}
+.pin{background:none;border:0}
+.pin div{width:30px;height:30px;border-radius:50%;background:#fff;border:3px solid var(--roof);color:var(--roof);font:800 14px/24px Archivo,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pin.done div{background:#9aa7b1;border-color:#fff;color:#fff}
+.pin.cur div{background:var(--roof);color:#fff;border-color:#fff;width:36px;height:36px;line-height:30px;font-size:16px}
+.pin.home div{background:var(--sea);border-color:#fff;color:#fff}
+.mewrap{position:relative;width:64px;height:64px}
+.me{position:absolute;left:22px;top:22px;width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 2px rgba(26,115,232,.35),0 1px 4px rgba(0,0,0,.4)}
+.cone{position:absolute;inset:0;display:none;transform-origin:50% 50%}
+.cone.on{display:block}
+.fab button svg{width:24px;height:24px}
+.fab button.compass{background:#1a73e8;color:#fff}
+.fab .mode{position:absolute;right:56px;top:12px;white-space:nowrap;background:var(--sea);color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;opacity:0;transition:opacity .3s;pointer-events:none}
+.fab .mode.show{opacity:1}
+.fab>div{position:relative}
+@media (min-width:900px){body{flex-direction:row;flex-wrap:wrap}header{width:100%}.mapwrap{flex:1 1 60%;height:calc(100% - 110px)}.sheet{flex:0 0 420px;height:calc(100% - 110px);border-top:0;border-left:1px solid var(--line)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header>
+ <div class="top"><h1>Helsinki te voet</h1></div>
+ <p class="ferry">Ferry terug: <b>19:30</b> vanaf West Terminal 2 · check-in sluit <b>19:00</b></p>
+ <div class="tabs" role="tablist">
+  <button role="tab" id="t0" aria-selected="true"><b>Za 19 dec · dagtrip</b><span>Suomenlinna, centrum &amp; Töölö</span></button>
+ </div>
+</header>
+<div class="mapwrap">
+ <div id="map" aria-label="Kaart met de route"></div>
+ <div class="toast" id="toast" role="status"></div>
+ <div class="fab" style="bottom:24px">
+  <div><span class="mode" id="modelbl"></span><button id="locate" title="Locatie: uit" aria-label="Locatie: uit"></button></div>
+  <button id="fit" title="Hele route tonen" aria-label="Hele route tonen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7 16.5c3-1 2-5 5-5.5s3-3 5-4"/></svg></button>
+  <button id="max" title="Kaart groot" aria-label="Kaart schermvullend" aria-pressed="false"></button>
+ </div>
+ <div id="mini" aria-live="polite"></div>
+</div>
+<div class="sheet">
+ <section class="next" id="next" aria-live="polite"></section>
+ <div class="prog"><span id="ptxt"></span><div class="bar"><i id="pbar"></i></div><span id="km"></span></div>
+ <div class="listbar"><button id="allbtn">Alles openklappen</button></div>
+ <ol id="list"></ol>
+ <div class="note"><b>Goed om te weten</b><ul>
+  <li>Het is licht van ongeveer 9:25 tot 15:15. Daarom gaat Suomenlinna eerst, in het daglicht. De stad en de kerstmarkt zijn ook in het donker sfeervol.</li>
+  <li><b>Ferry terug om 19:30.</b> Check-in voor voetgangers sluit 30 minuten vooraf, boarden 20 minuten vooraf. Plan om uiterlijk 18:45 bij West Terminal 2 te zijn. Tram 7 en 9 stoppen voor de deur.</li>
+  <li>De afstand op de kaart telt de pont naar Suomenlinna mee (±2,5 km over het water).</li>
+  <li>De locatieknop heeft drie standen: <b>uit</b> → <b>volgen</b> (noorden boven) → <b>kompas</b> (de kaart draait mee met waar je telefoon naar wijst). De rode lijn is de looproute naar de volgende stop.</li>
+  <li>Kompas op iPhone: bij de eerste keer vraagt Safari om toegang tot "beweging en richting". Tik op Sta toe.</li>
+  <li>Wil je afwijken? Tik bij een stop op <b>Op kaart</b>. De looproute gaat dan naar die stop, totdat je hem afvinkt of op "Terug naar route" tikt.</li>
+  <li>Iets niet gehaald? Tik onderaan op <b>Dag opnieuw plannen</b>. Kies uit alles wat nog open staat, ook van andere dagen. De app maakt een nieuwe volgorde vanaf de terminal.</li>
+  <li>Kom je binnen 40 m van een stop, dan vraagt de app of je hem wilt afvinken.</li>
+  <li>Looproutes komen van OpenStreetMap (routing.openstreetmap.de). Zonder internet zie je rechte lijnen.</li>
+ </ul></div>
+ <button class="replan" id="replanbtn">Dag opnieuw plannen</button>
+ <button class="reset" id="reset">Vinkjes van deze dag wissen</button>
+</div>
+<div id="plan" class="plan" role="dialog" aria-modal="true" aria-labelledby="plant" hidden>
+ <div class="pbox">
+  <h2 id="plant">Dag opnieuw plannen</h2>
+  <p class="psub">Kies wat je deze dag wilt doen. Alles wat nog niet is afgevinkt staat hier, van alle dagen. De app zet het in de kortste wandelvolgorde vanaf de terminal. De avondmarkt komt aan het eind en de terugweg naar de ferry altijd als laatste.</p>
+  <div id="pool"></div>
+  <div class="psum" id="psum"></div>
+  <div class="pact"><button class="btn pri" id="pgo">Plan maken</button><button class="btn" id="pcancel">Annuleren</button></div>
+  <button class="prestore" id="prestore" hidden>Oorspronkelijke dag herstellen</button>
+ </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-rotate@0.6.2/dist/leaflet-rotate.js"></script>
+<script>
+{
+const HOTEL={n:"West Terminal 2",a:60.1502063,o:24.9149302};
+const DAYS=[
+{km:"~13 km",stops:[
+{n:"Start: West Terminal 2",t:"09:30",a:60.1502063,o:24.9149302,d:"Aankomst met de Tallink-ferry om ±09:30. Tram 7 of 9 stopt voor de deur. Lopen naar de Kauppatori duurt ±35 min, langs het water.",g:["start"]},
+{n:"Kauppatori – pont naar Suomenlinna",t:"10:15",a:60.1676653,o:24.9536778,d:"De pont vertrekt aan de oostkant van het plein, tegenover het presidentieel paleis, en doet er ±15 min over. Een AB-kaartje kost €3,30 en is 90 min geldig (automaat bij de pier of de HSL-app). In het winterweekend vaart hij ongeveer van 10 tot 18 uur, elke 40–60 min. Check de vertrektijd in de HSL-app.",g:["buiten","€ pont"]},
+{n:"Suomenlinna – hoofdpier",t:"10:45",a:60.1475,o:24.9869,d:"Aankomst bij de roze kazerne aan de pier. Volg de blauwe route over de eilanden naar het zuiden.",g:["buiten","gratis"]},
+{n:"Suomenlinna-kerk",t:"11:00",a:60.1459,o:24.9877,d:"Garnizoenskerk die tegelijk vuurtoren is. Daarna over de brug naar de vestingwallen.",g:["buiten","gratis"]},
+{n:"Kuninkaanportti (Koningspoort)",t:"11:30",a:60.1395949,o:24.9899497,d:"Monumentale poort uit de 18e eeuw met trappen naar het water en uitzicht op zee. Het mooiste punt van de vesting (UNESCO-werelderfgoed).",g:["buiten","gratis"]},
+{n:"Pont terug (hoofdpier)",t:"12:15",a:60.14755,o:24.98685,d:"Terug langs de westkant van de wallen. Check in de HSL-app wanneer de volgende pont gaat en wacht eventueel binnen.",g:["buiten","€ pont"]},
+{n:"Oude Markthal – lunch",t:"12:45",a:60.1661637,o:24.9528193,d:"Bakstenen markthal uit 1889 aan het water. Neem de romige zalmsoep. Open za 8–18.",g:["binnen","pauze"]},
+{n:"Uspenski-kathedraal",t:"13:50",a:60.1686023,o:24.9598971,d:"Rode orthodoxe kathedraal op de rots met uitzicht over de haven. Binnen open za 10–15.",g:["binnen/buiten","gratis"]},
+{n:"Senaatsplein & Domkerk",t:"14:20",a:60.1695,o:24.9522,d:"Het witte neoclassicistische plein met de trappen van de Domkerk. Tot 22 december staat hier de kerstmarkt (za 11–20). Vanavond kom je terug.",g:["buiten","gratis"]},
+{n:"Esplanadi & kerststraat Aleksanterinkatu",t:"14:45",a:60.1679,o:24.9468,d:"Parklaan richting het westen, langs de kerstverlichting van Aleksanterinkatu en warenhuis Stockmann.",g:["buiten","gratis"]},
+{n:"Kamppi-kapel",t:"15:10",a:60.1694697,o:24.9360041,d:"Houten stiltekapel midden in de drukte. Za 11–18, gratis, binnen geen foto's.",g:["binnen","gratis"]},
+{n:"Temppeliaukio (Rotskerk)",t:"15:35",a:60.172753,o:24.925506,d:"Kerk uitgehakt in de rots met een koperen koepel. De openingstijden wisselen per week en hij is dicht tijdens diensten: check temppeliaukionkirkko.fi. Kleine entree.",g:["binnen","€ optioneel"]},
+{n:"Sibelius-monument",t:"16:15",a:60.1820451,o:24.913429,d:"Ruim 600 stalen buizen als abstract orgel, in het park aan zee. Na zonsondergang rustig en verlicht.",g:["buiten","gratis"]},
+{n:"Oodi – centrale bibliotheek",t:"17:05",a:60.1736833,o:24.9379191,d:"Opwarmen in de spectaculaire bibliotheek. Op de bovenste verdieping is een lichte 'boekenhemel' met terras. Za 10–20, gratis. Langs de Töölönlahti-baai hierheen.",g:["binnen","gratis"]},
+{n:"Avond: kerstmarkt Senaatsplein",t:"17:40",a:60.1695,o:24.9522,d:"Glögi, de oude draaimolen en kerstkraampjes onder de verlichte Domkerk. Za open tot 20:00. Eet hier of in de buurt.",g:["buiten","gratis"]},
+{n:"Terug: West Terminal 2",t:"18:45",a:60.1502063,o:24.9149302,last:true,d:"De ferry vertrekt om 19:30. Check-in sluit 30 min vooraf (19:00), boarden 20 min vooraf. Tram 7 of 9 rijdt naar de terminal. Lopen vanaf het Senaatsplein duurt ±40 min.",g:["vertrek"]}
+]}];
+
+
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KEY="helsinki-route-v1";
+let day=0,done={},me=null,mode=0,meMark=null,meAcc=null,dayLine=null,navLine=null,pins=[],lastNav=null,navTimer=0,asked={};
+try{done=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(done));localStorage.setItem(KEY+"-day",String(day))}catch(e){}};
+const id=(d,i)=>d+"-"+i;
+const gm=s=>`https://www.google.com/maps/dir/?api=1&destination=${s.a},${s.o}&travelmode=walking`;
+const am=s=>`https://maps.apple.com/?daddr=${s.a},${s.o}&dirflg=w`;
+const dist=(a,b)=>{const R=6371e3,r=Math.PI/180,dl=(b[0]-a[0])*r,dn=(b[1]-a[1])*r;const x=Math.sin(dl/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+const fmt=m=>m<1000?Math.round(m/10)*10+" m":(m/1000).toFixed(1).replace(".",",")+" km";
+const OSRM="https://routing.openstreetmap.de/routed-foot/route/v1/foot/";
+const cache={};
+async function route(pts){
+  const k=pts.map(p=>p[1].toFixed(5)+","+p[0].toFixed(5)).join(";");
+  if(cache[k])return cache[k];
+  const r=await fetch(OSRM+k+"?overview=full&geometries=geojson");
+  if(!r.ok)throw new Error(r.status);
+  const j=await r.json();if(!j.routes||!j.routes[0])throw new Error("geen route");
+  const R=j.routes[0];return cache[k]={ll:R.geometry.coordinates.map(c=>[c[1],c[0]]),m:R.distance,legs:R.legs.map(l=>l.distance)};
+}
+
+const map=L.map("map",{zoomControl:false,rotate:true,bearing:0,touchRotate:false,rotateControl:false,shiftKeyRotate:false}).setView([60.168,24.945],13);
+const canRotate=typeof map.setBearing==="function";
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+const stopsLayer=L.layerGroup().addTo(map);
+
+/* Elke stop heeft een vaste sleutel (k = "oorspronkelijke dag-nummer"), zodat vinkjes kloppen ook als een stop naar een andere dag verhuist. */
+const ALL={};DAYS.forEach((D,d)=>D.stops.forEach((st,i)=>{st.k=d+"-"+i;st.day=d;ALL[st.k]=st}));
+const DATES=["za 19 dec"];
+const TABSUB=["Suomenlinna, centrum & Töölö"];
+let plans={};try{plans=JSON.parse(localStorage.getItem(KEY+"-plans"))||{}}catch(e){plans={}}
+const savePlans=()=>{try{localStorage.setItem(KEY+"-plans",JSON.stringify(plans))}catch(e){}};
+const planFor=d=>{const P=plans[d];return Array.isArray(P)&&P.length&&P.every(x=>ALL[x.k])?P:null};
+function S(){
+  const P=planFor(day);if(!P)return DAYS[day].stops;
+  const h=Object.assign({},DAYS[day].stops[0],{d:"Opnieuw gepland vanaf de ferryterminal."});
+  return [h,...P.map(x=>Object.assign({},ALL[x.k],{t:x.t}))];
+}
+const isDone=i=>i>0&&!!done[S()[i].k];
+const nextIdx=()=>S().findIndex((s,i)=>i>0&&!isDone(i));
+/* Gekozen bestemming (via "Op kaart"): heeft voorrang op de volgende stop tot je hem afvinkt of terug naar de route gaat. */
+let target=null;
+try{const t=JSON.parse(localStorage.getItem(KEY+"-target"));if(t&&t.d===day)target=t.i}catch(e){}
+const saveTarget=()=>{try{localStorage.setItem(KEY+"-target",JSON.stringify(target===null?null:{d:day,i:target}))}catch(e){}};
+const navIdx=()=>(target!==null&&target>0&&target<S().length&&!isDone(target))?target:nextIdx();
+const clearTarget=()=>{target=null;saveTarget()};
+
+async function drawDay(){
+  if(dayLine)map.removeLayer(dayLine);
+  const pts=S().map(s=>[s.a,s.o]);
+  dayLine=L.polyline(pts,{color:"#12324a",weight:5,opacity:.45,dashArray:"8 8"}).addTo(map);
+  const d=day;
+  try{
+    const r=await route(pts);if(d!==day)return;
+    map.removeLayer(dayLine);
+    dayLine=L.polyline(r.ll,{color:"#12324a",weight:5,opacity:.55}).addTo(map);
+    $("km").textContent=fmt(r.m)+" lopen";
+  }catch(e){}
+  dayLine.bringToBack();
+}
+function drawPins(){
+  stopsLayer.clearLayers();const n=navIdx();
+  pins=S().map((s,i)=>{const cls=i===0?"home":(isDone(i)?"done":(i===n?"cur":""));
+    const m=L.marker([s.a,s.o],{icon:L.divIcon({className:"pin "+cls,html:`<div>${i===0?"H":i}</div>`,iconSize:i===n?[36,36]:[30,30]}),zIndexOffset:i===n?1000:0,title:s.n}).addTo(stopsLayer);
+    m.bindPopup(()=>popHtml(i),{className:"pop",maxWidth:280,minWidth:220,offset:[0,-10],autoPanPaddingTopLeft:[10,60],autoPanPaddingBottomRight:[70,80]});
+    m.on("click",()=>{if(!document.body.classList.contains("full")){const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"nearest"})}});
+    return m});
+}
+function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[30,30]})}
+
+/* Pop-up bij een bolletje op de kaart: ook bruikbaar in schermvullende stand. */
+function popHtml(i){
+  const s=S()[i],dn=isDone(i),isT=i===navIdx();
+  return `<div class="pp"><small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
+  ${i===0?`<div class="pb"><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Navigeer (Google)</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`:
+  `<div class="pb"><button class="btn pri" data-pgo="${i}"${isT&&me?" disabled":""}>${isT&&me?"Route staat al hierheen":"Navigeer hierheen"}</button>
+  <button class="btn" data-pdone="${i}">${dn?"Niet gezien":"Afvinken"}</button>
+  <a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div>`;
+}
+function toggleDone(i){const k=S()[i].k;if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render()}
+function chooseTarget(i,fromMap){
+  const s=S()[i];target=i;saveTarget();lastNav=null;
+  if(canRotate&&map.getBearing()&&mode!==2)map.setBearing(0);
+  if(me&&watch!==null){if(mode===0){mode=1;paintButton()}render()}
+  else{mode=0;paintButton();render();if(!fromMap)map.setView([s.a,s.o],17);quickMsg("Bestemming gekozen. Tik op de locatieknop voor de looproute hierheen.")}
+}
+map.on("popupopen",ev=>{
+  const el=ev.popup.getElement();if(!el)return;
+  el.querySelectorAll("[data-pgo]").forEach(x=>x.onclick=()=>{map.closePopup();chooseTarget(+x.dataset.pgo,true)});
+  el.querySelectorAll("[data-pdone]").forEach(x=>x.onclick=()=>{map.closePopup();toggleDone(+x.dataset.pdone)});
+});
+/* Inklappen: standaard is alleen de huidige stop open; daarna onthoudt de app wat je zelf open- of dichtklapt. */
+let openState={};
+const isOpen=(i,n)=>openState[day+"-"+i]!==undefined?openState[day+"-"+i]:i===n;
+function setMini(h){$("mini").innerHTML=h}
+function setInfo(t){const info=$("navinfo");if(info)info.textContent=t;const m=$("minfo");if(m)m.textContent=t}
+function renderSheet(){
+  const st=S(),n=navIdx(),own=n>=0&&n===target&&n!==nextIdx(),tot=st.length-1,cnt=st.filter((s,i)=>isDone(i)).length;
+  DAYS.map((_,i)=>"t"+i).forEach((t,i)=>{$(t).setAttribute("aria-selected",String(i===day));$(t).querySelector("span").textContent=planFor(i)?"Opnieuw gepland · "+planFor(i).length+" stops":TABSUB[i]});
+  $("ptxt").textContent=`${cnt} / ${tot} gezien`;$("pbar").style.width=(cnt/tot*100)+"%";
+  if(!$("km").textContent)$("km").textContent=planFor(day)?"nieuw plan":DAYS[day].km;
+  const nx=n<0?null:st[n];
+  $("next").innerHTML=nx?`<small>${own?`Gekozen bestemming · stop ${n}`:`Volgende stop · ${n} van ${tot} · ${esc(nx.t)}`}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
+   <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google Maps</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a>${own?`<button class="btn alt" id="backroute">Terug naar route</button>`:""}</div>`
+   :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Naar de ferryterminal</a></div>`;
+  if(nx)$("navgo").onclick=()=>{if(mode===0)setMode(1);else updateNav(true)};
+  if(own)$("backroute").onclick=()=>{clearTarget();lastNav=null;render()};
+  $("list").innerHTML=st.map((s,i)=>{const dn=isDone(i),op=isOpen(i,n);return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""} ${op?"open":""}">
+   ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
+   <div><button class="tog" data-tog="${i}" aria-expanded="${op}"><h3>${esc(s.n)}</h3><span class="tm">${esc(s.t)}</span><span class="car" aria-hidden="true"></span></button>
+   <div class="body"><div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
+   ${i===0?"":`<div class="links"><button class="btn" data-show="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div></div></li>`}).join("");
+  $("allbtn").textContent=st.every((x,i)=>isOpen(i,n))?"Alles dichtklappen":"Alles openklappen";
+  setMini(nx?`<b>${esc(nx.n)}</b><span id="minfo">${own?"Gekozen bestemming":"Volgende stop "+n+" van "+tot}</span>`:"<b>Alles gezien!</b>");
+}
+function render(){renderSheet();drawPins();if(me)updateNav(true);else if(navLine){map.removeLayer(navLine);navLine=null}}
+
+async function updateNav(force){
+  const n=navIdx(),info=$("navinfo");
+  if(n<0||!me){if(navLine){map.removeLayer(navLine);navLine=null}return}
+  const s=S()[n],crow=dist(me,[s.a,s.o]);
+  if(crow<40&&!asked[s.k]){asked[s.k]=1;showToast(n)}
+  const now=Date.now();
+  if(!force&&lastNav&&dist(lastNav.p,me)<35&&lastNav.n===n+"/"+day&&now-navTimer<60000){setInfo(`${fmt(lastNav.m)} · ~${Math.max(1,Math.round(lastNav.m/80))} min lopen`);return}
+  navTimer=now;const key=n+"/"+day;
+  try{
+    const r=await route([me,[s.a,s.o]]);
+    if(navLine)map.removeLayer(navLine);
+    navLine=L.polyline(r.ll,{color:"#c8452c",weight:7,opacity:.9}).addTo(map);
+    lastNav={p:me.slice(),n:key,m:r.m};
+    setInfo(`${fmt(r.m)} · ~${Math.max(1,Math.round(r.m/80))} min lopen`);
+  }catch(e){
+    if(navLine)map.removeLayer(navLine);
+    navLine=L.polyline([me,[s.a,s.o]],{color:"#c8452c",weight:5,dashArray:"6 8"}).addTo(map);
+    setInfo(`${fmt(crow)} hemelsbreed (geen looproute beschikbaar)`);
+  }
+  if(force&&mode===1)map.fitBounds(navLine.getBounds(),{padding:[40,40],maxZoom:17});
+}
+function showToast(n){
+  const t=$("toast"),s=S()[n];
+  t.innerHTML=`Je bent bij <b>${esc(s.n)}</b>.<br><button id="tok">Afvinken</button> <button id="tno" style="background:transparent;color:#fff;border:1px solid #fff">Nog niet</button>`;
+  t.classList.add("show");
+  $("tok").onclick=()=>{done[S()[n].k]=true;if(target===n)clearTarget();save();t.classList.remove("show");render()};
+  $("tno").onclick=()=>t.classList.remove("show");
+}
+
+/* --- Locatieknop: 0 = uit, 1 = volgen (noorden boven), 2 = kompas (kaart draait mee) --- */
+const ICONS=[
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>',
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>',
+ '<svg viewBox="0 0 24 24"><path d="M12 2 19 21 12 17 5 21Z" fill="currentColor"/></svg>'];
+const LABELS=["Locatie: uit","Volgen · noorden boven","Kompas · kaart draait mee"];
+let watch=null,heading=null,shown=null,gpsHeading=null,orientOn=false,lastOrient=0,raf=0,lblT=0;
+
+function paintButton(){
+  const b=$("locate");b.innerHTML=ICONS[mode];
+  b.classList.toggle("on",mode===1);b.classList.toggle("compass",mode===2);
+  b.title=b.ariaLabel=LABELS[mode]+" (tik om te wisselen)";
+}
+function flashLabel(t){const l=$("modelbl");l.textContent=t;l.classList.add("show");clearTimeout(lblT);lblT=setTimeout(()=>l.classList.remove("show"),1800)}
+function quickMsg(t){const el=$("toast");el.textContent=t;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),3500)}
+
+function setMode(m){
+  if(m===2&&!canRotate){quickMsg("Draaien van de kaart wordt niet ondersteund in deze browser.");m=0}
+  mode=m;paintButton();flashLabel(LABELS[mode]);
+  if(mode===0){if(canRotate&&map.getBearing())map.resetNorth({duration:.4});return}
+  startOrientation();startWatch();
+  if(mode===1&&canRotate&&map.getBearing())map.resetNorth({duration:.4});
+  if(me)map.setView(me,Math.max(map.getZoom(),mode===2?17:16),{animate:true});
+  if(mode===2){shown=null;loop();setTimeout(()=>{if(mode===2&&heading===null)quickMsg("Nog geen kompas. Op een telefoon: geef toegang tot beweging/richting, of loop een stukje, dan draait de kaart op je looprichting.")},4000)}
+}
+$("locate").onclick=()=>setMode((mode+1)%3);
+
+function startWatch(){
+  if(watch!==null)return;
+  if(!("geolocation" in navigator)){quickMsg("Je browser geeft geen locatie door.");setMode(0);return}
+  watch=navigator.geolocation.watchPosition(p=>{
+    const first=!me;me=[p.coords.latitude,p.coords.longitude];
+    const h=p.coords.heading,sp=p.coords.speed;
+    gpsHeading=(Number.isFinite(h)&&sp>0.6)?h:null;
+    if(!orientOn&&gpsHeading!==null)heading=gpsHeading;
+    if(!meMark){
+      meMark=L.marker(me,{icon:L.divIcon({className:"",html:'<div class="mewrap"><svg class="cone" id="cone" viewBox="0 0 64 64"><defs><radialGradient id="cg" cx="50%" cy="100%" r="100%"><stop offset="0" stop-color="#1a73e8" stop-opacity=".55"/><stop offset="1" stop-color="#1a73e8" stop-opacity="0"/></radialGradient></defs><path d="M32 32 L17 4 A30 30 0 0 1 47 4 Z" fill="url(#cg)"/></svg><div class="me"></div></div>',iconSize:[64,64],iconAnchor:[32,32]}),zIndexOffset:2000,interactive:false}).addTo(map);
+      meAcc=L.circle(me,{radius:p.coords.accuracy,color:"#1a73e8",weight:1,fillOpacity:.1,interactive:false}).addTo(map);
+    }else{meMark.setLatLng(me);meAcc.setLatLng(me).setRadius(p.coords.accuracy)}
+    if(mode&&first)map.setView(me,Math.max(map.getZoom(),mode===2?17:16));
+    else if(mode)map.panTo(me,{animate:true,duration:.5});
+    paintCone();updateNav(first);
+  },e=>{watch=null;setMode(0);quickMsg("Locatie niet beschikbaar: "+(e.code===1?"geef de site toestemming in je browserinstellingen.":e.message))},{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
+}
+
+/* Kompas: iOS geeft webkitCompassHeading (na toestemming), Android deviceorientationabsolute. */
+function startOrientation(){
+  if(orientOn)return;
+  const D=window.DeviceOrientationEvent;
+  const go=()=>{
+    const ev="ondeviceorientationabsolute" in window?"deviceorientationabsolute":"deviceorientation";
+    window.addEventListener(ev,onOrient,true);orientOn=true;
+  };
+  if(D&&typeof D.requestPermission==="function"){
+    D.requestPermission().then(r=>{if(r==="granted")go();else quickMsg("Geen toegang tot het kompas. De kaart draait dan op je looprichting.")}).catch(()=>{});
+  }else if(D)go();
+}
+function onOrient(e){
+  let h=null;
+  if(e.webkitCompassHeading!=null&&Number.isFinite(e.webkitCompassHeading))h=e.webkitCompassHeading;
+  else if((e.absolute||e.type==="deviceorientationabsolute")&&Number.isFinite(e.alpha))h=360-e.alpha;
+  if(h===null)return;
+  const scr=(screen.orientation&&Number.isFinite(screen.orientation.angle))?screen.orientation.angle:(window.orientation||0);
+  heading=((h+scr)%360+360)%360;lastOrient=Date.now();
+  if(!raf)paintCone();
+}
+const wrap=a=>((a+540)%360)-180;
+function loop(){
+  raf=0;if(mode!==2)return;
+  if(Date.now()-lastOrient>3000&&gpsHeading!==null)heading=gpsHeading;
+  if(heading!==null){
+    shown=shown===null?heading:(shown+wrap(heading-shown)*0.2+360)%360;
+    const target=(360-shown)%360;
+    if(Math.abs(wrap(target-map.getBearing()))>0.4)map.setBearing(target);
+  }
+  paintCone();raf=requestAnimationFrame(loop);
+}
+function paintCone(){
+  const c=$("cone");if(!c)return;
+  if(heading===null){c.classList.remove("on");return}
+  const b=canRotate?map.getBearing():0;
+  c.classList.add("on");c.style.transform=`rotate(${((mode===2&&shown!==null?shown:heading)+b)%360}deg)`;
+}
+map.on("rotate",paintCone);
+
+map.on("dragstart",()=>{if(mode){mode=0;paintButton();flashLabel(LABELS[0]);if(canRotate&&map.getBearing())map.resetNorth({duration:.4})}});
+$("fit").onclick=()=>{mode=0;paintButton();if(canRotate&&map.getBearing())map.setBearing(0);fitDay()};
+const MAXI=['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+ '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>'];
+function setFull(f){
+  document.body.classList.toggle("full",f);
+  const b=$("max");b.innerHTML=MAXI[f?1:0];b.setAttribute("aria-pressed",String(f));b.title=b.ariaLabel=f?"Kaart verkleinen":"Kaart schermvullend";
+  setTimeout(()=>{map.invalidateSize();if(mode&&me)map.setView(me,map.getZoom(),{animate:false})},60);
+  try{localStorage.setItem(KEY+"-full",f?"1":"")}catch(e){}
+}
+$("max").onclick=()=>setFull(!document.body.classList.contains("full"));
+$("mini").onclick=()=>setFull(false);
+$("allbtn").onclick=()=>{const n=navIdx(),all=S().every((x,i)=>isOpen(i,n));S().forEach((x,i)=>openState[day+"-"+i]=!all);renderSheet()};
+let wasFull=false;try{wasFull=localStorage.getItem(KEY+"-full")==="1"}catch(e){}
+setFull(wasFull);
+paintButton();
+$("list").addEventListener("click",e=>{
+  const b=e.target.closest(".chk[data-i]");
+  if(b){toggleDone(+b.dataset.i);return}
+  const tg=e.target.closest("[data-tog]");
+  if(tg){const i=+tg.dataset.tog,li=tg.closest("li"),op=!li.classList.contains("open");openState[day+"-"+i]=op;li.classList.toggle("open",op);tg.setAttribute("aria-expanded",String(op));
+    const n=navIdx();$("allbtn").textContent=S().every((x,j)=>isOpen(j,n))?"Alles dichtklappen":"Alles openklappen";return}
+  const sh=e.target.closest("[data-show]");
+  if(sh){const i=+sh.dataset.show;chooseTarget(i,false);if(!me||watch===null)pins[i].openPopup();
+    $("next").scrollIntoView({behavior:"smooth",block:"start"})}
+});
+/* ---- Herplannen ---- */
+const hm=m=>{m=Math.round(m);return String(Math.floor(m/60)%24).padStart(2,"0")+":"+String(m%60).padStart(2,"0")};
+const dwell=st=>st.g.includes("pauze")?60:st.g.includes("€ optioneel")?40:st.g.includes("binnen")?30:15;
+const isEve=st=>/^Avond/.test(st.n);
+const isLast=st=>!!st.last;
+const pt=st=>[st.a,st.o];
+function order(keys){
+  const H=pt(DAYS[day].stops[0]);
+  const normal=keys.filter(k=>!isEve(ALL[k])&&!isLast(ALL[k])),eve=keys.filter(k=>isEve(ALL[k])),fin=keys.filter(k=>isLast(ALL[k]));
+  // dichtstbijzijnde eerst, daarna 2-opt verbeteren (start vast bij de terminal)
+  let path=[],left=normal.slice(),cur=H;
+  while(left.length){let bi=0,bd=1e12;left.forEach((k,i)=>{const d=dist(cur,pt(ALL[k]));if(d<bd){bd=d;bi=i}});cur=pt(ALL[left[bi]]);path.push(left.splice(bi,1)[0])}
+  const P=()=>[H,...path.map(k=>pt(ALL[k]))];
+  let improved=true,guard=0;
+  while(improved&&guard++<60){improved=false;const pts=P();
+    for(let i=1;i<pts.length-1;i++)for(let j=i+1;j<pts.length;j++){
+      const a=pts[i-1],b=pts[i],c=pts[j],d=pts[j+1];
+      const before=dist(a,b)+(d?dist(c,d):0),after=dist(a,c)+(d?dist(b,d):0);
+      if(after+1<before){path=[...path.slice(0,i-1),...path.slice(i-1,j).reverse(),...path.slice(j)];improved=true;break}
+    }}
+  path.push(...eve,...fin);
+  // tijden schatten: lopen ~4,8 km/u met 30% omweg, plus verblijf per stop
+  const now=new Date(),isToday=now.getFullYear()===2026&&now.getMonth()===11&&now.getDate()===[19][day];
+  let t=9*60+30;if(isToday){const m=now.getHours()*60+now.getMinutes()+10;if(m>t)t=m}
+  let p=H,meters=0,dark=0;
+  const out=path.map(k=>{const st=ALL[k],d=dist(p,pt(st))*1.3;meters+=d;t+=d/80;if(isEve(st)&&t<17*60)t=17*60;
+    if(t>15.25*60&&st.g.includes("buiten")&&!isEve(st)&&!isLast(st))dark++;const r={k,t:hm(t)};t+=dwell(st);p=pt(st);return r});
+  return {list:out,meters,end:hm(t),dark};
+}
+function openPlan(){
+  const P=planFor(day),pre=new Set(P?P.map(x=>x.k):DAYS[day].stops.slice(1).map(x=>x.k));
+  const groups=DAYS.map((D,d)=>({d,items:D.stops.slice(1).filter(x=>!done[x.k])})).filter(g=>g.items.length);
+  groups.sort((a,b)=>(a.d===day?-1:0)-(b.d===day?-1:0));
+  $("pool").innerHTML=groups.length?groups.map(g=>`<h3>Nog open van ${esc(DATES[g.d])}${g.d===day?" (deze dag)":""}</h3>`+g.items.map(x=>`<label class="pitem"><input type="checkbox" value="${x.k}" ${pre.has(x.k)?"checked":""}><span>${esc(x.n)}</span><small>${esc(x.g.filter(t=>t!=="gratis").join(" · "))}</small></label>`).join("")).join(""):"<p>Alles is al afgevinkt. Goed bezig!</p>";
+  $("plant").textContent=`Dag ${day+1} (${DATES[day]}) opnieuw plannen`;
+  $("prestore").hidden=!P;
+  updSum();$("plan").hidden=false;
+}
+const picked=()=>[...$("pool").querySelectorAll("input:checked")].map(x=>x.value);
+function updSum(){
+  const ks=picked();if(!ks.length){$("psum").innerHTML="Kies minstens één stop.";$("pgo").disabled=true;return}
+  $("pgo").disabled=false;const r=order(ks),km=r.meters/1000;
+  $("psum").innerHTML=`<b>${ks.length} stops · ±${km.toFixed(1).replace(".",",")} km lopen</b><br>Start ${esc(r.list.length?"vanaf de terminal":"")} · klaar rond ${r.end}`+
+   (km>15?`<br><span class="warn">Dat is veel lopen. Haal een paar stops weg of pak voor een stuk een Uber.</span>`:"")+
+   (r.dark?`<br><span class="warn">${r.dark} buitenstop${r.dark>1?"s vallen":" valt"} na zonsondergang (±15:20).</span>`:"");
+}
+$("pool").addEventListener("change",updSum);
+$("pcancel").onclick=()=>{$("plan").hidden=true};
+$("plan").addEventListener("click",e=>{if(e.target===$("plan"))$("plan").hidden=true});
+$("pgo").onclick=()=>{const r=order(picked());plans[day]=r.list;savePlans();applyPlan("Nieuw plan gemaakt: "+r.list.length+" stops vanaf de terminal.")};
+$("prestore").onclick=()=>{delete plans[day];savePlans();applyPlan("Oorspronkelijke dag hersteld.")};
+function applyPlan(msg){$("plan").hidden=true;target=null;saveTarget();openState={};lastNav=null;asked={};$("km").textContent="";map.closePopup();render();drawDay();fitDay();quickMsg(msg)}
+$("replanbtn").onclick=openPlan;
+const setDay=d=>{day=d;target=null;saveTarget();save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
+DAYS.forEach((_,i)=>{$("t"+i).onclick=()=>setDay(i)});
+$("reset").onclick=()=>{S().forEach(x=>delete done[x.k]);asked={};clearTarget();save();render()};
+render();drawDay();fitDay();
+}
+</script>
+</body>
+</html>

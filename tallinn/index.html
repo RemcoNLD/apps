@@ -227,7 +227,9 @@ const id=(d,i)=>d+"-"+i;
 /* Foto's van Wikimedia Commons (vrije licenties), met naamsvermelding. */
 const phSrc=(ph,w)=>(ph.s==="en"?"https://en.wikipedia.org":"https://commons.wikimedia.org")+"/wiki/Special:FilePath/"+encodeURIComponent(ph.f)+"?width="+w;
 const phPage=ph=>(ph.s==="en"?"https://en.wikipedia.org":"https://commons.wikimedia.org")+"/wiki/File:"+encodeURIComponent(ph.f);
-const phHtml=(st,w,cls)=>st.ph?`<figure class="${cls}"><img src="${phSrc(st.ph,w)}" alt="${esc(st.n)}" loading="lazy" decoding="async" onerror="this.closest('figure').remove()"><figcaption><a href="${phPage(st.ph)}" target="_blank" rel="noopener">Foto: ${esc(st.ph.a)} · ${esc(st.ph.l)}</a></figcaption></figure>`:"";
+const phHtml=(st,w,cls)=>st.ph?`<figure class="${cls}"><img src="${phSrc(st.ph,w)}" alt="${esc(st.n)}" loading="lazy" decoding="async" onerror="phErr(this)"><figcaption><a href="${phPage(st.ph)}" target="_blank" rel="noopener">Foto: ${esc(st.ph.a)} · ${esc(st.ph.l)}</a></figcaption></figure>`:"";
+/* Bij een mislukte foto (de thumbnailserver is soms traag) nog één keer proberen met een andere standaardmaat. */
+window.phErr=img=>{if(img.dataset.retry){const f=img.closest("figure");if(f)f.remove();return}img.dataset.retry="1";setTimeout(()=>{img.src=img.src.replace(/width=\d+/,m=>m==="width=500"?"width=960":"width=500")},1200)};
 const gm=s=>`https://www.google.com/maps/dir/?api=1&destination=${s.a},${s.o}&travelmode=walking`;
 const am=s=>`https://maps.apple.com/?daddr=${s.a},${s.o}&dirflg=w`;
 const dist=(a,b)=>{const R=6371e3,r=Math.PI/180,dl=(b[0]-a[0])*r,dn=(b[1]-a[1])*r;const x=Math.sin(dl/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
@@ -299,7 +301,7 @@ function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[
 function popHtml(i){
   const s=S()[i],dn=isDone(i),isT=i===navIdx();
   const L=S().length-1;
-  return `<div class="pp"><div class="pnav"><button data-pnav="${i-1}"${i<=0?" disabled":""} aria-label="Vorige stop">‹ Vorige</button><span>${i===0?"Start":i+" / "+L}</span><button data-pnav="${i+1}"${i>=L?" disabled":""} aria-label="Volgende stop">Volgende ›</button></div>${phHtml(s,400,"pph")}<small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
+  return `<div class="pp"><div class="pnav"><button data-pnav="${i-1}"${i<=0?" disabled":""} aria-label="Vorige stop">‹ Vorige</button><span>${i===0?"Start":i+" / "+L}</span><button data-pnav="${i+1}"${i>=L?" disabled":""} aria-label="Volgende stop">Volgende ›</button></div>${phHtml(s,500,"pph")}<small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
   ${i===0?`<div class="pb"><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Navigeer (Google)</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`:
   `<div class="pb"><button class="btn pri" data-pgo="${i}"${isT&&me?" disabled":""}>${isT&&me?"Route staat al hierheen":"Navigeer hierheen"}</button>
   <button class="btn" data-pdone="${i}">${dn?"Niet gezien":"Afvinken"}</button>
@@ -337,7 +339,7 @@ function renderSheet(){
   $("list").innerHTML=st.map((s,i)=>{const dn=isDone(i),op=isOpen(i,n);return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""} ${op?"open":""}">
    ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
    <div><button class="tog" data-tog="${i}" aria-expanded="${op}"><h3>${esc(s.n)}</h3><span class="tm">${esc(s.t)}</span><span class="car" aria-hidden="true"></span></button>
-   <div class="body">${phHtml(s,640,"ph")}<div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
+   <div class="body">${phHtml(s,960,"ph")}<div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
    ${i===0?"":`<div class="links"><button class="btn" data-show="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div></div></li>`}).join("");
   $("allbtn").textContent=st.every((x,i)=>isOpen(i,n))?"Alles dichtklappen":"Alles openklappen";
   setMini(nx?`<b>${esc(nx.n)}</b><span id="minfo">${own?"Gekozen bestemming":"Volgende stop "+n+" van "+tot}</span>`:"<b>Alles gezien!</b>");

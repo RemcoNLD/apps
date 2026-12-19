@@ -54,7 +54,7 @@ li .body{display:none;padding-top:2px}
 li.open .body{display:block}
 li{align-items:center}
 li.open{align-items:start}
-.listbar{display:flex;justify-content:flex-end;margin-top:8px}
+.listbar{display:flex;justify-content:space-between;margin-top:8px}
 .listbar button{background:transparent;border:0;color:var(--mute);font-size:13px;min-height:36px;padding:0 4px;text-decoration:underline}
 .pop .leaflet-popup-content{margin:12px 14px;color:#10202c;font:14px/1.4 Inter,system-ui,sans-serif}
 .pp small{color:#5b6b77;font-size:12px}.pp b{display:block;font-family:Archivo;font-size:17px;margin:2px 0 4px}.pp p{margin:0 0 8px}
@@ -94,6 +94,21 @@ body.sheetmin .mapwrap{flex:1 1 auto}
 .pnav{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:-2px 0 8px}
 .pnav button{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid #e3e8ec;background:#f3f6f8;color:#10202c;font-size:13px;font-weight:600}
 .pnav button[disabled]{opacity:.35}.pnav span{font-size:12px;color:#5b6b77}
+.ed{list-style:none;margin:0;padding:0;display:block}
+.ed li{display:flex;align-items:center;gap:8px;padding:8px 6px;border:1px solid var(--line);border-radius:12px;background:var(--bg);grid-template-columns:none}
+.ed li.dragging{opacity:.9;box-shadow:0 6px 18px rgba(0,0,0,.25);position:relative;z-index:5;border-color:var(--roof)}
+.ed li.dn{opacity:.55}
+.ed .hd{touch-action:none;cursor:grab;min-width:40px;min-height:44px;display:grid;place-items:center;border:0;background:transparent;color:var(--mute);font-size:20px}
+.ed .nm{flex:1;min-width:0}.ed .nm b{display:block;font-size:15px;line-height:1.25}.ed .nm small{color:var(--mute);font-size:12px}
+.ed .ib{min-width:36px;min-height:40px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-size:15px}
+.ed .ib.rm{color:var(--roof)}
+.leg{display:flex;align-items:center;gap:8px;margin:2px 0 2px 26px;padding:4px 0 4px 16px;border-left:3px dotted var(--line);font-size:12px;color:var(--mute)}
+.leg b{color:var(--ink);font-weight:600}.leg a{color:var(--roof);font-weight:600;text-decoration:none;white-space:nowrap}.leg.far b{color:var(--roof)}
+.edtop{position:sticky;top:-18px;background:var(--bg);padding:6px 0 8px;z-index:6}
+.edsum{font-size:13px;margin:6px 0 0;color:var(--mute)}.edsum b{color:var(--ink)}
+.edadd{margin:10px 0}.edadd summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;align-items:center;color:var(--roof)}
+.edbot{position:sticky;bottom:calc(-16px - env(safe-area-inset-bottom));background:var(--bg);padding:10px 0 4px;display:flex;flex-wrap:wrap;gap:8px}
+.edbot .btn{flex:1 1 30%;background:var(--card);border:1px solid var(--line);color:var(--ink)}.edbot .btn.pri{background:var(--roof);border-color:var(--roof);color:#fff}
 #mini{display:none;position:absolute;z-index:550;left:10px;right:70px;bottom:calc(env(safe-area-inset-bottom) + 14px);background:var(--roof);color:#fff;border-radius:12px;padding:8px 12px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #mini b{display:block;font-family:Archivo;font-size:16px}
 body.full header,body.full .sheet{display:none}
@@ -158,7 +173,7 @@ li p{margin:0 0 6px;font-size:14px}
  <button class="grab" id="grab" aria-expanded="true">Lijst inklappen</button>
  <section class="next" id="next" aria-live="polite"></section>
  <div class="prog"><span id="ptxt"></span><div class="bar"><i id="pbar"></i></div><span id="km"></span></div>
- <div class="listbar"><button id="allbtn">Alles openklappen</button></div>
+ <div class="listbar"><button id="editbtn">Plan bewerken</button><button id="allbtn">Alles openklappen</button></div>
  <ol id="list"></ol>
  <div class="note"><b>Goed om te weten</b><ul>
   <li>Het is licht van ongeveer 9:20 tot 15:20. Kust en uitkijkpunten liggen in het daglicht.</li>
@@ -170,9 +185,11 @@ li p{margin:0 0 6px;font-size:14px}
   <li>Foto's komen van Wikimedia Commons en zijn vrij te gebruiken. Onder elke foto staat de fotograaf en de licentie (tik erop voor de bron).</li>
   <li>Looproutes komen van OpenStreetMap (routing.openstreetmap.de). Zonder internet zie je rechte lijnen.</li>
  </ul></div>
+ <button class="replan" id="editbtn2">Plan bewerken (volgorde, verwijderen)</button>
  <button class="replan" id="replanbtn">Dag opnieuw plannen</button>
  <button class="reset" id="reset">Vinkjes van deze dag wissen</button>
 </div>
+<div id="editor" class="plan" role="dialog" aria-modal="true" aria-label="Plan bewerken" hidden><div class="pbox" id="edbox"></div></div>
 <div id="detail" class="plan" role="dialog" aria-modal="true" aria-label="Stop details" hidden><div class="pbox dbox" id="dbox"></div></div>
 <div id="plan" class="plan" role="dialog" aria-modal="true" aria-labelledby="plant" hidden>
  <div class="pbox">
@@ -542,13 +559,17 @@ function order(keys){
       if(after+1<before){path=[...path.slice(0,i-1),...path.slice(i-1,j).reverse(),...path.slice(j)];improved=true;break}
     }}
   path.push(...eve);
-  // tijden schatten: lopen ~4,8 km/u met 30% omweg, plus verblijf per stop
+  return timeline(path);
+}
+/* Tijden langs een vaste volgorde: lopen ~4,8 km/u (schatting: hemelsbreed +30%, of de echte looproute als die bekend is) plus verblijf per stop. */
+function timeline(path,legM){
+  const H=pt(DAYS[day].stops[0]);
   const now=new Date(),isToday=now.getFullYear()===2026&&now.getMonth()===11&&now.getDate()===[18,20][day];
   let t=9*60+30;if(isToday){const m=now.getHours()*60+now.getMinutes()+10;if(m>t)t=m}
-  let p=H,meters=0,dark=0;
-  const out=path.map(k=>{const st=ALL[k],d=dist(p,pt(st))*1.3;meters+=d;t+=d/80;if(isEve(st)&&t<17*60)t=17*60;
+  let p=H,meters=0,dark=0;const legs=[];
+  const out=path.map((k,i)=>{const st=ALL[k],d=(legM&&legM[i]!=null)?legM[i]:dist(p,pt(st))*1.3;legs.push(d);meters+=d;t+=d/80;if(isEve(st)&&t<17*60)t=17*60;
     if(t>15.5*60&&st.g.includes("buiten")&&!isEve(st))dark++;const r={k,t:hm(t)};t+=dwell(st);p=pt(st);return r});
-  return {list:out,meters,end:hm(t),dark};
+  return {list:out,meters,end:hm(t),dark,legs};
 }
 function openPlan(){
   const P=planFor(day),pre=new Set(P?P.map(x=>x.k):DAYS[day].stops.slice(1).map(x=>x.k));
@@ -574,6 +595,61 @@ $("pgo").onclick=()=>{const r=order(picked());plans[day]=r.list;savePlans();appl
 $("prestore").onclick=()=>{delete plans[day];savePlans();applyPlan("Oorspronkelijke dag hersteld.")};
 function applyPlan(msg){$("plan").hidden=true;target=null;saveTarget();openState={};lastNav=null;asked={};$("km").textContent="";map.closePopup();render();drawDay();fitDay();quickMsg(msg)}
 $("replanbtn").onclick=openPlan;
+/* ---- Plan bewerken: slepen, omhoog/omlaag, verwijderen, toevoegen; per stuk looptijd (en OV-link bij lange stukken) ---- */
+let ed=null,edSeq=0;
+function openEditor(){
+  ed={keys:S().slice(1).map(x=>x.k),legM:null};
+  $("editor").hidden=false;renderEditor();fetchEdLegs();
+}
+const gmT=(a,b,mode)=>`https://www.google.com/maps/dir/?api=1&origin=${a.a},${a.o}&destination=${b.a},${b.o}&travelmode=${mode}`;
+function renderEditor(){
+  const r=timeline(ed.keys,ed.legM),H=DAYS[day].stops[0],L=ed.keys.length;
+  const legHtml=(i)=>{const a=i===0?H:ALL[ed.keys[i-1]],b=ALL[ed.keys[i]],m=r.legs[i],min=Math.max(1,Math.round(m/80)),far=m>1800;
+    return `<div class="leg${far?" far":""}">🚶 <b>${fmt(m)} · ${min} min</b>${ed.legM?"":" (schatting)"}${far?` · lang stuk: <a href="${gmT(a,b,"transit")}" target="_blank" rel="noopener">OV-route ›</a>`:` · <a href="${gmT(a,b,"transit")}" target="_blank" rel="noopener">OV</a>`}</div>`};
+  const pool=DAYS.flatMap(D=>D.stops.slice(1)).filter(x=>!ed.keys.includes(x.k)&&!done[x.k]&&!/^Start/.test(x.n));
+  $("edbox").innerHTML=`<div class="edtop"><div class="dtop"><h2 style="font-size:20px">Plan bewerken · ${esc(DATES[day])}</h2><button class="x" id="edx" aria-label="Sluiten">×</button></div>
+   <div class="edsum"><b>${L} stops · ${fmt(r.meters)} lopen · klaar rond ${r.end}</b>${r.dark?` · <span style="color:var(--roof)">${r.dark} buitenstop${r.dark>1?"s":""} na zonsondergang</span>`:""}<br>Sleep aan ☰ om te verplaatsen, of gebruik ▲▼. Met × haal je een stop eruit.</div></div>
+   <div style="padding:8px 0 4px;font-size:14px"><b>H · ${esc(H.n.replace("Start: ",""))}</b> <small style="color:var(--mute)">vertrek ${esc(H.t)}</small></div>
+   <ol class="ed" id="edlist">${ed.keys.map((k,i)=>{const st=ALL[k];return `${legHtml(i)}<li data-k="${k}" class="${done[k]?"dn":""}"><button class="hd" aria-label="Sleep ${esc(st.n)}">☰</button><div class="nm"><b>${i+1}. ${esc(st.n)}${done[k]?" ✓":""}</b><small>${r.list[i].t} · ${esc(st.g.filter(t=>t!=="gratis").join(" · "))}</small></div><button class="ib" data-up="${i}" aria-label="Omhoog"${i===0?" disabled":""}>▲</button><button class="ib" data-down="${i}" aria-label="Omlaag"${i===L-1?" disabled":""}>▼</button><button class="ib rm" data-rm="${i}" aria-label="Verwijder ${esc(st.n)}">×</button></li>`}).join("")}</ol>
+   ${pool.length?`<details class="edadd"><summary>+ Stop toevoegen (${pool.length} open)</summary>${pool.map(x=>`<button class="btn" style="margin:4px 4px 0 0;min-height:40px;background:var(--card);border:1px solid var(--line);color:var(--ink)" data-add="${x.k}">+ ${esc(x.n)}</button>`).join("")}</details>`:""}
+   <div class="edbot"><button class="btn pri" id="edsave">Opslaan</button><button class="btn" id="edopt">Kortste volgorde</button><button class="btn" id="edcancel">Annuleren</button></div>`;
+  bindDrag();
+}
+async function fetchEdLegs(){
+  const my=++edSeq,H=DAYS[day].stops[0],pts=[[H.a,H.o],...ed.keys.map(k=>[ALL[k].a,ALL[k].o])];
+  if(pts.length<2)return;
+  try{const r=await route(pts);if(my!==edSeq||!ed)return;ed.legM=r.legs;renderEditor()}catch(e){}
+}
+function edChanged(){ed.legM=null;renderEditor();clearTimeout(ed.t);ed.t=setTimeout(fetchEdLegs,500)}
+function bindDrag(){
+  const list=$("edlist");if(!list)return;
+  list.querySelectorAll(".hd").forEach(h=>{
+    h.onpointerdown=e=>{
+      e.preventDefault();const li=h.closest("li");li.classList.add("dragging");h.setPointerCapture(e.pointerId);
+      let startY=e.clientY;const items=()=>[...list.querySelectorAll("li")];
+      const move=ev=>{li.style.transform=`translateY(${ev.clientY-startY}px)`;
+        const others=items().filter(x=>x!==li);
+        for(const o of others){const r=o.getBoundingClientRect(),mid=r.top+r.height/2,me=li.getBoundingClientRect(),myMid=me.top+me.height/2;
+          if(ev.clientY<mid&&myMid>mid&&o.compareDocumentPosition(li)&Node.DOCUMENT_POSITION_FOLLOWING){const before=li.getBoundingClientRect().top;list.insertBefore(li,o);startY+=li.getBoundingClientRect().top-before;li.style.transform=`translateY(${ev.clientY-startY}px)`;break}
+          if(ev.clientY>mid&&myMid<mid&&o.compareDocumentPosition(li)&Node.DOCUMENT_POSITION_PRECEDING){const before=li.getBoundingClientRect().top;list.insertBefore(li,o.nextSibling);startY+=li.getBoundingClientRect().top-before;li.style.transform=`translateY(${ev.clientY-startY}px)`;break}}};
+      const up=()=>{h.onpointermove=null;h.onpointerup=h.onpointercancel=null;li.classList.remove("dragging");li.style.transform="";
+        const nk=items().map(x=>x.dataset.k);if(nk.join()!==ed.keys.join()){ed.keys=nk;edChanged()}else renderEditor()};
+      h.onpointermove=move;h.onpointerup=h.onpointercancel=up;
+    };
+  });
+}
+$("editor").addEventListener("click",e=>{
+  if(e.target===$("editor")||e.target.closest("#edx")||e.target.closest("#edcancel")){$("editor").hidden=true;ed=null;return}
+  const u=e.target.closest("[data-up]"),d=e.target.closest("[data-down]"),rm=e.target.closest("[data-rm]"),ad=e.target.closest("[data-add]");
+  if(u){const i=+u.dataset.up;[ed.keys[i-1],ed.keys[i]]=[ed.keys[i],ed.keys[i-1]];edChanged();return}
+  if(d){const i=+d.dataset.down;[ed.keys[i+1],ed.keys[i]]=[ed.keys[i],ed.keys[i+1]];edChanged();return}
+  if(rm){ed.keys.splice(+rm.dataset.rm,1);edChanged();return}
+  if(ad){ed.keys.push(ad.dataset.add);edChanged();return}
+  if(e.target.closest("#edopt")){const keep=ed.keys.slice();ed.keys=order(keep).list.map(x=>x.k);edChanged();quickMsg("Kortste wandelvolgorde voorgesteld. Tik op Opslaan om te bewaren.");return}
+  if(e.target.closest("#edsave")){if(!ed.keys.length){quickMsg("Laat minstens één stop staan.");return}
+    const r=timeline(ed.keys,ed.legM);plans[day]=r.list;savePlans();$("editor").hidden=true;ed=null;applyPlan("Plan opgeslagen.")}
+});
+$("editbtn").onclick=openEditor;$("editbtn2").onclick=openEditor;
 const setDay=d=>{day=d;target=null;saveTarget();save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
 $("t0").onclick=()=>setDay(0);$("t1").onclick=()=>setDay(1);
 $("reset").onclick=()=>{S().forEach(x=>delete done[x.k]);asked={};clearTarget();save();render()};

@@ -352,21 +352,23 @@ map.on("popupopen",ev=>{
   el.querySelectorAll("[data-pnav]").forEach(x=>x.onclick=()=>{const j=+x.dataset.pnav;if(!pins[j])return;map.closePopup();if(mode){mode=0;paintButton()}pins[j].openPopup()});
 });
 /* Detailvenster: hele foto onbijgesneden, volledige tekst, bladeren en acties. */
-function openDetail(i){
-  const st=S(),s=st[i],L=st.length-1,dn=isDone(i);if(!s)return;
+let dctx=null;
+function openDetail(i,ctx){
+  if(ctx!==undefined)dctx=ctx;
+  const ed2=!!dctx,st=ed2?dctx.list:S(),s=st[i],L=st.length-1,dn=ed2?!!done[s&&s.k]:isDone(i);if(!s)return;
   $("dbox").innerHTML=`<div class="dtop"><div class="pnav"><button data-dnav="${i-1}"${i<=0?" disabled":""}>‹ Vorige</button><span>${i===0?"Start":i+" / "+L}</span><button data-dnav="${i+1}"${i>=L?" disabled":""}>Volgende ›</button></div><button class="x" id="dclose" aria-label="Sluiten">×</button></div>
   ${s.ph?`<img class="dimg" src="${phSrc(s.ph,960)}" data-f="${esc(s.ph.f)}" data-s="${s.ph.s}" data-h="${s.ph.h}" data-w="960" alt="${esc(s.n)}" onerror="phErr(this)"><div class="dcap"><a href="${phPage(s.ph)}" target="_blank" rel="noopener">Foto: ${esc(s.ph.a)} · ${esc(s.ph.l)}</a></div>`:""}
   <small style="color:var(--mute)">${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><h2 style="font-size:22px;margin-top:2px">${esc(s.n)}</h2>
   <div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
-  <div class="pb">${i===0?"":`<button class="btn pri" data-dgo="${i}">Navigeer hierheen</button><button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`}<button class="btn" data-dmap="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`;
+  <div class="pb">${i===0?"":(ed2?`<button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`:`<button class="btn pri" data-dgo="${i}">Navigeer hierheen</button><button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`)}${ed2?"":`<button class="btn" data-dmap="${i}">Op kaart</button>`}<a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`;
   $("detail").hidden=false;$("dbox").scrollTop=0;
 }
-const closeDetail=()=>{$("detail").hidden=true};
+const closeDetail=()=>{$("detail").hidden=true;dctx=null};
 $("detail").addEventListener("click",e=>{
   if(e.target===$("detail")||e.target.closest("#dclose")){closeDetail();return}
   const n=e.target.closest("[data-dnav]");if(n){openDetail(+n.dataset.dnav);return}
   const g=e.target.closest("[data-dgo]");if(g){closeDetail();chooseTarget(+g.dataset.dgo,false);return}
-  const d=e.target.closest("[data-ddone]");if(d){toggleDone(+d.dataset.ddone);openDetail(+d.dataset.ddone);return}
+  const d=e.target.closest("[data-ddone]");if(d){const j=+d.dataset.ddone;if(dctx){const k=dctx.list[j].k;if(done[k])delete done[k];else done[k]=true;save();render();if(ed)renderEditor()}else toggleDone(j);openDetail(j);return}
   const m=e.target.closest("[data-dmap]");if(m){closeDetail();const j=+m.dataset.dmap;if(mode){mode=0;paintButton()}if(pins[j])pins[j].openPopup()}
 });
 addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("detail").hidden)closeDetail()});
@@ -609,9 +611,9 @@ function renderEditor(){
     return `<div class="leg${far?" far":""}">🚶 <b>${fmt(m)} · ${min} min</b>${ed.legM?"":" (schatting)"}${far?` · lang stuk: <a href="${gmT(a,b,"transit")}" target="_blank" rel="noopener">OV-route ›</a>`:` · <a href="${gmT(a,b,"transit")}" target="_blank" rel="noopener">OV</a>`}</div>`};
   const pool=DAYS.flatMap(D=>D.stops.slice(1)).filter(x=>!ed.keys.includes(x.k)&&!done[x.k]&&!/^Start/.test(x.n));
   $("edbox").innerHTML=`<div class="edtop"><div class="dtop"><h2 style="font-size:20px">Plan bewerken · ${esc(DATES[day])}</h2><button class="x" id="edx" aria-label="Sluiten">×</button></div>
-   <div class="edsum"><b>${L} stops · ${fmt(r.meters)} lopen · klaar rond ${r.end}</b>${r.dark?` · <span style="color:var(--roof)">${r.dark} buitenstop${r.dark>1?"s":""} na zonsondergang</span>`:""}<br>Sleep aan ☰ om te verplaatsen, of gebruik ▲▼. Met × haal je een stop eruit.</div></div>
+   <div class="edsum"><b>${L} stops · ${fmt(r.meters)} lopen · klaar rond ${r.end}</b>${r.dark?` · <span style="color:var(--roof)">${r.dark} buitenstop${r.dark>1?"s":""} na zonsondergang</span>`:""}<br>Tik op een naam voor foto en uitleg. Sleep aan ☰ om te verplaatsen, of gebruik ▲▼. Met × haal je een stop eruit.</div></div>
    <div style="padding:8px 0 4px;font-size:14px"><b>H · ${esc(H.n.replace("Start: ",""))}</b> <small style="color:var(--mute)">vertrek ${esc(H.t)}</small></div>
-   <ol class="ed" id="edlist">${ed.keys.map((k,i)=>{const st=ALL[k];return `${legHtml(i)}<li data-k="${k}" class="${done[k]?"dn":""}"><button class="hd" aria-label="Sleep ${esc(st.n)}">☰</button><div class="nm"><b>${i+1}. ${esc(st.n)}${done[k]?" ✓":""}</b><small>${r.list[i].t} · ${esc(st.g.filter(t=>t!=="gratis").join(" · "))}</small></div><button class="ib" data-up="${i}" aria-label="Omhoog"${i===0?" disabled":""}>▲</button><button class="ib" data-down="${i}" aria-label="Omlaag"${i===L-1?" disabled":""}>▼</button><button class="ib rm" data-rm="${i}" aria-label="Verwijder ${esc(st.n)}">×</button></li>`}).join("")}</ol>
+   <ol class="ed" id="edlist">${ed.keys.map((k,i)=>{const st=ALL[k];return `${legHtml(i)}<li data-k="${k}" class="${done[k]?"dn":""}"><button class="hd" aria-label="Sleep ${esc(st.n)}">☰</button><div class="nm" data-dk="${i}" role="button" tabindex="0" style="cursor:pointer"><b>${i+1}. ${esc(st.n)}${done[k]?" ✓":""} <span style="color:var(--roof);font-weight:600;font-size:12px">ⓘ</span></b><small>${r.list[i].t} · ${esc(st.g.filter(t=>t!=="gratis").join(" · "))}</small></div><button class="ib" data-up="${i}" aria-label="Omhoog"${i===0?" disabled":""}>▲</button><button class="ib" data-down="${i}" aria-label="Omlaag"${i===L-1?" disabled":""}>▼</button><button class="ib rm" data-rm="${i}" aria-label="Verwijder ${esc(st.n)}">×</button></li>`}).join("")}</ol>
    ${pool.length?`<details class="edadd"><summary>+ Stop toevoegen (${pool.length} open)</summary>${pool.map(x=>`<button class="btn" style="margin:4px 4px 0 0;min-height:40px;background:var(--card);border:1px solid var(--line);color:var(--ink)" data-add="${x.k}">+ ${esc(x.n)}</button>`).join("")}</details>`:""}
    <div class="edbot"><button class="btn pri" id="edsave">Opslaan</button><button class="btn" id="edopt">Kortste volgorde</button><button class="btn" id="edcancel">Annuleren</button></div>`;
   bindDrag();
@@ -645,6 +647,7 @@ function bindDrag(){
 }
 $("editor").addEventListener("click",e=>{
   if(e.target===$("editor")||e.target.closest("#edx")||e.target.closest("#edcancel")){$("editor").hidden=true;ed=null;return}
+  const dk=e.target.closest("[data-dk]");if(dk){openDetail(+dk.dataset.dk+1,{list:[DAYS[day].stops[0],...ed.keys.map(k=>ALL[k])]});return}
   const u=e.target.closest("[data-up]"),d=e.target.closest("[data-down]"),rm=e.target.closest("[data-rm]"),ad=e.target.closest("[data-add]");
   if(u){const i=+u.dataset.up;[ed.keys[i-1],ed.keys[i]]=[ed.keys[i],ed.keys[i-1]];edChanged();return}
   if(d){const i=+d.dataset.down;[ed.keys[i+1],ed.keys[i]]=[ed.keys[i],ed.keys[i+1]];edChanged();return}

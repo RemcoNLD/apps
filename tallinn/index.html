@@ -360,7 +360,7 @@ function centerPopup(pop){
 }
 map.on("popupopen",ev=>{
   const el=ev.popup.getElement();if(!el)return;
-  if(mode===0){const pop=ev.popup;requestAnimationFrame(()=>centerPopup(pop));el.querySelectorAll("img").forEach(im=>{if(!im.complete)im.addEventListener("load",()=>{pop.update();setTimeout(()=>centerPopup(pop),30)},{once:true})})}
+  if(mode===0){const pop=ev.popup;requestAnimationFrame(()=>centerPopup(pop));el.querySelectorAll("img").forEach(im=>{if(!im.complete)im.addEventListener("load",()=>{setTimeout(()=>centerPopup(pop),30)},{once:true})})}
   el.querySelectorAll("[data-pgo]").forEach(x=>x.onclick=()=>{map.closePopup();chooseTarget(+x.dataset.pgo,true)});
   el.querySelectorAll("[data-pdone]").forEach(x=>x.onclick=()=>{map.closePopup();toggleDone(+x.dataset.pdone)});
   el.querySelectorAll("[data-more]").forEach(x=>x.onclick=()=>{map.closePopup();openDetail(+x.dataset.more)});

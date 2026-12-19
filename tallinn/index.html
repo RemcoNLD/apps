@@ -150,6 +150,7 @@ li p{margin:0 0 6px;font-size:14px}
 .fab>div{position:relative}
 @media (min-width:900px){body{flex-direction:row;flex-wrap:wrap}header{width:100%}.mapwrap{flex:1 1 60%;height:calc(100% - 110px)}.sheet{flex:0 0 420px;height:calc(100% - 110px);border-top:0;border-left:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.btn.trash{margin-left:auto;color:#b3261e;min-width:44px;padding-left:10px;padding-right:10px;display:inline-flex;align-items:center;justify-content:center}
 </style>
 </head>
 <body>
@@ -339,8 +340,13 @@ function popHtml(i){
   ${i===0?`<div class="pb"><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Navigeer (Google)</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`:
   `<div class="pb"><button class="btn pri" data-pgo="${i}"${isT&&me?" disabled":""}>${isT&&me?"Route staat al hierheen":"Navigeer hierheen"}</button>
   <button class="btn" data-pdone="${i}">${dn?"Niet gezien":"Afvinken"}</button>
-  <a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div>`;
+  <a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a><button class="btn trash" data-prm="${i}" aria-label="Uit de route halen" title="Uit de route halen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg></button></div>`}</div>`;
 }
+/* Uit de route halen (bewust iets anders dan afvinken): de stop verdwijnt uit het plan van deze dag en komt terug in "+ Stop toevoegen". */
+const askRemove=n=>confirm(`"${n}" uit de route halen?\n\nDit is iets anders dan afvinken: de stop verdwijnt uit het plan van deze dag. Terugzetten kan via Plan bewerken › + Stop toevoegen.`);
+function removeStop(i){const keys=S().slice(1).map(x=>x.k),k=S()[i].k;const q=keys.indexOf(k);if(q<0)return;keys.splice(q,1);
+  if(!keys.length){alert("Dit is de laatste stop van de dag; die kan er niet uit.");return}
+  plans[day]=timeline(keys).list;savePlans();applyPlan(`"${ALL[k].n}" is uit de route gehaald.`)}
 function toggleDone(i){const k=S()[i].k;if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render()}
 function chooseTarget(i,fromMap){
   const s=S()[i];target=i;saveTarget();lastNav=null;
@@ -362,6 +368,7 @@ map.on("popupopen",ev=>{
   const el=ev.popup.getElement();if(!el)return;
   if(mode===0){const pop=ev.popup;requestAnimationFrame(()=>centerPopup(pop));el.querySelectorAll("img").forEach(im=>{if(!im.complete)im.addEventListener("load",()=>{setTimeout(()=>centerPopup(pop),30)},{once:true})})}
   el.querySelectorAll("[data-pgo]").forEach(x=>x.onclick=()=>{map.closePopup();chooseTarget(+x.dataset.pgo,true)});
+  el.querySelectorAll("[data-prm]").forEach(x=>x.onclick=()=>{const j=+x.dataset.prm;if(askRemove(S()[j].n)){map.closePopup();removeStop(j)}});
   el.querySelectorAll("[data-pdone]").forEach(x=>x.onclick=()=>{map.closePopup();toggleDone(+x.dataset.pdone)});
   el.querySelectorAll("[data-more]").forEach(x=>x.onclick=()=>{map.closePopup();openDetail(+x.dataset.more)});
   el.querySelectorAll("[data-pnav]").forEach(x=>x.onclick=()=>{const j=+x.dataset.pnav;if(!pins[j])return;map.closePopup();if(mode){mode=0;paintButton()}pins[j].openPopup()});
@@ -375,7 +382,7 @@ function openDetail(i,ctx){
   ${s.ph?`<img class="dimg" src="${phSrc(s.ph,960)}" data-f="${esc(s.ph.f)}" data-s="${s.ph.s}" data-h="${s.ph.h}" data-w="960" alt="${esc(s.n)}" onerror="phErr(this)"><div class="dcap"><a href="${phPage(s.ph)}" target="_blank" rel="noopener">Foto: ${esc(s.ph.a)} · ${esc(s.ph.l)}</a></div>`:""}
   <small style="color:var(--mute)">${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><h2 style="font-size:22px;margin-top:2px">${esc(s.n)}</h2>
   <div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
-  <div class="pb">${i===0?"":(ed2?`<button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`:`<button class="btn pri" data-dgo="${i}">Navigeer hierheen</button><button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`)}${ed2?"":`<button class="btn" data-dmap="${i}">Op kaart</button>`}<a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`;
+  <div class="pb">${i===0?"":(ed2?`<button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`:`<button class="btn pri" data-dgo="${i}">Navigeer hierheen</button><button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`)}${ed2?"":`<button class="btn" data-dmap="${i}">Op kaart</button>`}<a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a>${i===0?"":`<button class="btn trash" data-drm="${i}" aria-label="Uit de route halen" title="Uit de route halen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg></button>`}</div>`;
   $("detail").hidden=false;$("dbox").scrollTop=0;
 }
 const closeDetail=()=>{$("detail").hidden=true;dctx=null};
@@ -383,6 +390,9 @@ $("detail").addEventListener("click",e=>{
   if(e.target===$("detail")||e.target.closest("#dclose")){closeDetail();return}
   const n=e.target.closest("[data-dnav]");if(n){openDetail(+n.dataset.dnav);return}
   const g=e.target.closest("[data-dgo]");if(g){closeDetail();chooseTarget(+g.dataset.dgo,false);return}
+  const rm=e.target.closest("[data-drm]");if(rm){const j=+rm.dataset.drm;
+    if(dctx){const st=dctx.list[j];if(!askRemove(st.n))return;closeDetail();const q=ed?ed.keys.indexOf(st.k):-1;if(q>=0){ed.keys.splice(q,1);edChanged()}return}
+    if(!askRemove(S()[j].n))return;closeDetail();removeStop(j);return}
   const d=e.target.closest("[data-ddone]");if(d){const j=+d.dataset.ddone;if(dctx){const k=dctx.list[j].k;if(done[k])delete done[k];else done[k]=true;save();render();if(ed)renderEditor()}else toggleDone(j);openDetail(j);return}
   const m=e.target.closest("[data-dmap]");if(m){closeDetail();const j=+m.dataset.dmap;if(mode){mode=0;paintButton()}if(pins[j])pins[j].openPopup()}
 });

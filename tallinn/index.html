@@ -150,7 +150,8 @@ li p{margin:0 0 6px;font-size:14px}
 .fab>div{position:relative}
 @media (min-width:900px){body{flex-direction:row;flex-wrap:wrap}header{width:100%}.mapwrap{flex:1 1 60%;height:calc(100% - 110px)}.sheet{flex:0 0 420px;height:calc(100% - 110px);border-top:0;border-left:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-.btn.trash{margin-left:auto;color:#b3261e;min-width:44px;padding-left:10px;padding-right:10px;display:inline-flex;align-items:center;justify-content:center}
+.pb .btn.trash,.dbox .pb .btn.trash{margin-left:auto;color:#b3261e;min-width:40px;padding:0 9px}
+.pop .pb{flex-wrap:nowrap}.pop .pb .btn{padding:0 10px}.pop .pb:has(.pri){flex-wrap:wrap}.pop .pb .btn.trash{padding:0 8px}
 </style>
 </head>
 <body>
@@ -326,7 +327,7 @@ function drawPins(){
   stopsLayer.clearLayers();const n=navIdx();
   pins=S().map((s,i)=>{const cls=i===0?"home":(isDone(i)?"done":(i===n?"cur":""));
     const m=L.marker([s.a,s.o],{icon:L.divIcon({className:"pin "+cls,html:`<div>${i===0?"H":i}</div>`,iconSize:i===n?[36,36]:[30,30]}),zIndexOffset:i===n?1000:0,title:s.n}).addTo(stopsLayer);
-    m.bindPopup(()=>popHtml(i),{className:"pop",maxWidth:260,minWidth:220,maxHeight:Math.max(260,Math.round(innerHeight*.6)),offset:[0,-10],autoPan:false});
+    m.bindPopup(()=>popHtml(i),{className:"pop",maxWidth:280,minWidth:250,maxHeight:Math.max(260,Math.round(innerHeight*.6)),offset:[0,-10],autoPan:false});
     m.on("click",()=>{if(!document.body.classList.contains("full")){const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"nearest"})}});
     return m});
 }

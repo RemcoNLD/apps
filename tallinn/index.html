@@ -86,10 +86,11 @@ li.open{align-items:start}
 .ph figcaption,.pph figcaption{font-size:11px;margin-top:3px}.ph figcaption a,.pph figcaption a{color:var(--mute);text-decoration:none}
 .pph{margin:0 0 6px}.pph img{border-radius:8px;aspect-ratio:2/1}
 .pp p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin:0 0 6px}.pph figcaption a{color:#5b6b77}
-.grab{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:36px;margin:-6px 0 6px;background:transparent;border:0;color:var(--mute);font-size:12px}
+.grabrow{display:flex;align-items:center;gap:6px;margin:-6px 0 6px}.grab2{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;min-height:36px;padding:0 12px;font-size:12px;font-weight:600;white-space:nowrap}
+.grab{display:flex;align-items:center;justify-content:center;gap:8px;flex:1;min-height:36px;margin:0;background:transparent;border:0;color:var(--mute);font-size:12px}
 .grab::before{content:"";width:40px;height:5px;border-radius:3px;background:var(--line)}
 body.sheetmin .sheet{flex:0 0 auto;overflow:visible}
-body.sheetmin .sheet>:not(.grab):not(#next){display:none}
+body.sheetmin .sheet>:not(.grabrow):not(#next){display:none}
 body.sheetmin .mapwrap{flex:1 1 auto}
 .pnav{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:-2px 0 8px}
 .pnav button{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid #e3e8ec;background:#f3f6f8;color:#10202c;font-size:13px;font-weight:600}
@@ -170,7 +171,7 @@ li p{margin:0 0 6px;font-size:14px}
  <div id="mini" aria-live="polite"></div>
 </div>
 <div class="sheet">
- <button class="grab" id="grab" aria-expanded="true">Lijst inklappen</button>
+ <div class="grabrow"><button class="grab" id="grab" aria-expanded="true">Lijst inklappen</button><button class="grab2" id="editbtn3">✎ Plan bewerken</button></div>
  <section class="next" id="next" aria-live="polite"></section>
  <div class="prog"><span id="ptxt"></span><div class="bar"><i id="pbar"></i></div><span id="km"></span></div>
  <div class="listbar"><button id="editbtn">Plan bewerken</button><button id="allbtn">Alles openklappen</button></div>
@@ -649,7 +650,7 @@ $("editor").addEventListener("click",e=>{
   if(e.target.closest("#edsave")){if(!ed.keys.length){quickMsg("Laat minstens één stop staan.");return}
     const r=timeline(ed.keys,ed.legM);plans[day]=r.list;savePlans();$("editor").hidden=true;ed=null;applyPlan("Plan opgeslagen.")}
 });
-$("editbtn").onclick=openEditor;$("editbtn2").onclick=openEditor;
+$("editbtn").onclick=openEditor;$("editbtn2").onclick=openEditor;$("editbtn3").onclick=openEditor;
 const setDay=d=>{day=d;target=null;saveTarget();save();$("km").textContent="";lastNav=null;render();drawDay();fitDay()};
 $("t0").onclick=()=>setDay(0);$("t1").onclick=()=>setDay(1);
 $("reset").onclick=()=>{S().forEach(x=>delete done[x.k]);asked={};clearTarget();save();render()};

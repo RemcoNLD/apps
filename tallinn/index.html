@@ -647,7 +647,7 @@ function bindDrag(){
 }
 $("editor").addEventListener("click",e=>{
   if(e.target===$("editor")||e.target.closest("#edx")||e.target.closest("#edcancel")){$("editor").hidden=true;ed=null;return}
-  const dk=e.target.closest("[data-dk]");if(dk){openDetail(+dk.dataset.dk+1,{list:[DAYS[day].stops[0],...ed.keys.map(k=>ALL[k])]});return}
+  const dk=e.target.closest("[data-dk]");if(dk){const tl=timeline(ed.keys,ed.legM);openDetail(+dk.dataset.dk+1,{list:[DAYS[day].stops[0],...ed.keys.map((k,j)=>Object.assign({},ALL[k],{t:tl.list[j].t}))]});return}
   const u=e.target.closest("[data-up]"),d=e.target.closest("[data-down]"),rm=e.target.closest("[data-rm]"),ad=e.target.closest("[data-add]");
   if(u){const i=+u.dataset.up;[ed.keys[i-1],ed.keys[i]]=[ed.keys[i],ed.keys[i-1]];edChanged();return}
   if(d){const i=+d.dataset.down;[ed.keys[i+1],ed.keys[i]]=[ed.keys[i],ed.keys[i+1]];edChanged();return}

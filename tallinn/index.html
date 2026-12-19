@@ -27,10 +27,11 @@ header{background:var(--sea);color:#fff;padding:calc(env(safe-area-inset-top) + 
 .tabs button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 #map{flex:1 1 55%;min-height:240px;background:#dde6ec}
 .sheet{flex:1 1 45%;overflow-y:auto;padding:12px 12px calc(env(safe-area-inset-bottom) + 16px);border-top:1px solid var(--line)}
-.next{background:var(--roof);color:#fff;border-radius:14px;padding:12px 14px;display:grid;gap:8px}
-.next small{font-size:13px;opacity:.92}
-.next h2{font-size:22px}
-.next .info{font-size:14px;font-weight:600}
+.next{background:var(--roof);color:#fff;border-radius:14px;padding:10px 12px;display:grid;gap:6px}
+.next small{font-size:12px;opacity:.92}
+.next h2{font-size:19px}
+.next .info{font-size:13px;font-weight:600}
+.next .btns{gap:6px}.next .btn{min-height:38px;padding:0 12px;font-size:13px}
 .btns{display:flex;flex-wrap:wrap;gap:8px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 14px;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px;border:0}
 .next .btn{background:#fff;color:#7a2414}
@@ -76,6 +77,14 @@ li.open{align-items:start}
 .ph figcaption,.pph figcaption{font-size:11px;margin-top:3px}.ph figcaption a,.pph figcaption a{color:var(--mute);text-decoration:none}
 .pph{margin:0 0 6px}.pph img{border-radius:8px;aspect-ratio:2/1}
 .pp p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin:0 0 6px}.pph figcaption a{color:#5b6b77}
+.grab{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:36px;margin:-6px 0 6px;background:transparent;border:0;color:var(--mute);font-size:12px}
+.grab::before{content:"";width:40px;height:5px;border-radius:3px;background:var(--line)}
+body.sheetmin .sheet{flex:0 0 auto;overflow:visible}
+body.sheetmin .sheet>:not(.grab):not(#next){display:none}
+body.sheetmin .mapwrap{flex:1 1 auto}
+.pnav{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:-2px 0 8px}
+.pnav button{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid #e3e8ec;background:#f3f6f8;color:#10202c;font-size:13px;font-weight:600}
+.pnav button[disabled]{opacity:.35}.pnav span{font-size:12px;color:#5b6b77}
 #mini{display:none;position:absolute;z-index:550;left:10px;right:70px;bottom:calc(env(safe-area-inset-bottom) + 14px);background:var(--roof);color:#fff;border-radius:12px;padding:8px 12px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #mini b{display:block;font-family:Archivo;font-size:16px}
 body.full header,body.full .sheet{display:none}
@@ -137,6 +146,7 @@ li p{margin:0 0 6px;font-size:14px}
  <div id="mini" aria-live="polite"></div>
 </div>
 <div class="sheet">
+ <button class="grab" id="grab" aria-expanded="true">Lijst inklappen</button>
  <section class="next" id="next" aria-live="polite"></section>
  <div class="prog"><span id="ptxt"></span><div class="bar"><i id="pbar"></i></div><span id="km"></span></div>
  <div class="listbar"><button id="allbtn">Alles openklappen</button></div>
@@ -288,7 +298,8 @@ function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[
 /* Pop-up bij een bolletje op de kaart: ook bruikbaar in schermvullende stand. */
 function popHtml(i){
   const s=S()[i],dn=isDone(i),isT=i===navIdx();
-  return `<div class="pp">${phHtml(s,400,"pph")}<small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
+  const L=S().length-1;
+  return `<div class="pp"><div class="pnav"><button data-pnav="${i-1}"${i<=0?" disabled":""} aria-label="Vorige stop">‹ Vorige</button><span>${i===0?"Start":i+" / "+L}</span><button data-pnav="${i+1}"${i>=L?" disabled":""} aria-label="Volgende stop">Volgende ›</button></div>${phHtml(s,400,"pph")}<small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
   ${i===0?`<div class="pb"><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Navigeer (Google)</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`:
   `<div class="pb"><button class="btn pri" data-pgo="${i}"${isT&&me?" disabled":""}>${isT&&me?"Route staat al hierheen":"Navigeer hierheen"}</button>
   <button class="btn" data-pdone="${i}">${dn?"Niet gezien":"Afvinken"}</button>
@@ -305,6 +316,7 @@ map.on("popupopen",ev=>{
   const el=ev.popup.getElement();if(!el)return;
   el.querySelectorAll("[data-pgo]").forEach(x=>x.onclick=()=>{map.closePopup();chooseTarget(+x.dataset.pgo,true)});
   el.querySelectorAll("[data-pdone]").forEach(x=>x.onclick=()=>{map.closePopup();toggleDone(+x.dataset.pdone)});
+  el.querySelectorAll("[data-pnav]").forEach(x=>x.onclick=()=>{const j=+x.dataset.pnav;if(!pins[j])return;map.closePopup();if(mode){mode=0;paintButton()}pins[j].openPopup()});
 });
 /* Inklappen: standaard is alleen de huidige stop open; daarna onthoudt de app wat je zelf open- of dichtklapt. */
 let openState={};
@@ -318,7 +330,7 @@ function renderSheet(){
   if(!$("km").textContent)$("km").textContent=planFor(day)?"nieuw plan":DAYS[day].km;
   const nx=n<0?null:st[n];
   $("next").innerHTML=nx?`<small>${own?`Gekozen bestemming · stop ${n}`:`Volgende stop · ${n} van ${tot} · ${esc(nx.t)}`}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
-   <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google Maps</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a>${own?`<button class="btn alt" id="backroute">Terug naar route</button>`:""}</div>`
+   <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a>${own?`<button class="btn alt" id="backroute">Terug naar route</button>`:""}</div>`
    :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Terug naar het hotel</a></div>`;
   if(nx)$("navgo").onclick=()=>{if(mode===0)setMode(1);else updateNav(true)};
   if(own)$("backroute").onclick=()=>{clearTarget();lastNav=null;render()};
@@ -457,6 +469,9 @@ function setFull(f){
   try{localStorage.setItem(KEY+"-full",f?"1":"")}catch(e){}
 }
 $("max").onclick=()=>setFull(!document.body.classList.contains("full"));
+function setSheetMin(m){document.body.classList.toggle("sheetmin",m);const g=$("grab");g.textContent=m?"Lijst uitklappen":"Lijst inklappen";g.setAttribute("aria-expanded",String(!m));try{localStorage.setItem(KEY+"-sheetmin",m?"1":"")}catch(e){}}
+$("grab").onclick=()=>setSheetMin(!document.body.classList.contains("sheetmin"));
+try{if(localStorage.getItem(KEY+"-sheetmin")==="1")setSheetMin(true)}catch(e){}
 $("mini").onclick=()=>setFull(false);
 $("allbtn").onclick=()=>{const n=navIdx(),all=S().every((x,i)=>isOpen(i,n));S().forEach((x,i)=>openState[day+"-"+i]=!all);renderSheet()};
 let wasFull=false;try{wasFull=localStorage.getItem(KEY+"-full")==="1"}catch(e){}

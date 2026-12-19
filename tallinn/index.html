@@ -74,6 +74,15 @@ li.open{align-items:start}
 .pact{display:flex;gap:8px}.pact .btn{flex:1;background:var(--card);border:1px solid var(--line);color:var(--ink)}.pact .btn.pri{background:var(--roof);border-color:var(--roof);color:#fff}
 .prestore{margin-top:10px;width:100%;background:transparent;border:1px solid var(--line);color:var(--mute);border-radius:999px;min-height:44px}
 .ph{margin:4px 0 8px}.ph img,.pph img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:10px;background:var(--card)}
+.ph img{aspect-ratio:auto;height:auto;max-height:70vh;object-fit:contain;min-height:120px}
+.pph img{cursor:zoom-in}
+.more{background:none;border:0;padding:0 0 8px;color:#c8452c;font-weight:600;font-size:13px;cursor:pointer}
+.dimg{display:block;width:100%;height:auto;max-height:65vh;object-fit:contain;border-radius:12px;background:#0b1a26}
+.dcap{font-size:11px;color:var(--mute);margin:4px 0 10px}.dcap a{color:inherit}
+.dbox p{font-size:15px;margin:6px 0 12px}.dbox .pb .btn{background:var(--card);border-color:var(--line);color:var(--ink)}.dbox .pb .btn.pri{background:var(--roof);border-color:var(--roof);color:#fff}
+.dtop{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.dtop .x{min-width:44px;min-height:44px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:20px}
+.dbox .pnav{flex:1;margin:0}.dbox .pnav button{background:var(--card);border-color:var(--line);color:var(--ink)}.dbox .pnav span{color:var(--mute)}
 .ph figcaption,.pph figcaption{font-size:11px;margin-top:3px}.ph figcaption a,.pph figcaption a{color:var(--mute);text-decoration:none}
 .pph{margin:0 0 6px}.pph img{border-radius:8px;aspect-ratio:2/1}
 .pp p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin:0 0 6px}.pph figcaption a{color:#5b6b77}
@@ -164,6 +173,7 @@ li p{margin:0 0 6px;font-size:14px}
  <button class="replan" id="replanbtn">Dag opnieuw plannen</button>
  <button class="reset" id="reset">Vinkjes van deze dag wissen</button>
 </div>
+<div id="detail" class="plan" role="dialog" aria-modal="true" aria-label="Stop details" hidden><div class="pbox dbox" id="dbox"></div></div>
 <div id="plan" class="plan" role="dialog" aria-modal="true" aria-labelledby="plant" hidden>
  <div class="pbox">
   <h2 id="plant">Dag opnieuw plannen</h2>
@@ -301,7 +311,7 @@ function fitDay(){map.fitBounds(L.latLngBounds(S().map(s=>[s.a,s.o])),{padding:[
 function popHtml(i){
   const s=S()[i],dn=isDone(i),isT=i===navIdx();
   const L=S().length-1;
-  return `<div class="pp"><div class="pnav"><button data-pnav="${i-1}"${i<=0?" disabled":""} aria-label="Vorige stop">‹ Vorige</button><span>${i===0?"Start":i+" / "+L}</span><button data-pnav="${i+1}"${i>=L?" disabled":""} aria-label="Volgende stop">Volgende ›</button></div>${phHtml(s,500,"pph")}<small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>
+  return `<div class="pp"><div class="pnav"><button data-pnav="${i-1}"${i<=0?" disabled":""} aria-label="Vorige stop">‹ Vorige</button><span>${i===0?"Start":i+" / "+L}</span><button data-pnav="${i+1}"${i>=L?" disabled":""} aria-label="Volgende stop">Volgende ›</button></div>${phHtml(s,500,"pph").replace("<img ",`<img data-more="${i}" `)}<small>${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><b>${esc(s.n)}</b><p>${esc(s.d)}</p>${i>0?`<button class="more" data-more="${i}">Lees meer en grote foto ›</button>`:""}
   ${i===0?`<div class="pb"><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Navigeer (Google)</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`:
   `<div class="pb"><button class="btn pri" data-pgo="${i}"${isT&&me?" disabled":""}>${isT&&me?"Route staat al hierheen":"Navigeer hierheen"}</button>
   <button class="btn" data-pdone="${i}">${dn?"Niet gezien":"Afvinken"}</button>
@@ -318,8 +328,28 @@ map.on("popupopen",ev=>{
   const el=ev.popup.getElement();if(!el)return;
   el.querySelectorAll("[data-pgo]").forEach(x=>x.onclick=()=>{map.closePopup();chooseTarget(+x.dataset.pgo,true)});
   el.querySelectorAll("[data-pdone]").forEach(x=>x.onclick=()=>{map.closePopup();toggleDone(+x.dataset.pdone)});
+  el.querySelectorAll("[data-more]").forEach(x=>x.onclick=()=>{map.closePopup();openDetail(+x.dataset.more)});
   el.querySelectorAll("[data-pnav]").forEach(x=>x.onclick=()=>{const j=+x.dataset.pnav;if(!pins[j])return;map.closePopup();if(mode){mode=0;paintButton()}pins[j].openPopup()});
 });
+/* Detailvenster: hele foto onbijgesneden, volledige tekst, bladeren en acties. */
+function openDetail(i){
+  const st=S(),s=st[i],L=st.length-1,dn=isDone(i);if(!s)return;
+  $("dbox").innerHTML=`<div class="dtop"><div class="pnav"><button data-dnav="${i-1}"${i<=0?" disabled":""}>‹ Vorige</button><span>${i===0?"Start":i+" / "+L}</span><button data-dnav="${i+1}"${i>=L?" disabled":""}>Volgende ›</button></div><button class="x" id="dclose" aria-label="Sluiten">×</button></div>
+  ${s.ph?`<img class="dimg" src="${phSrc(s.ph,960)}" alt="${esc(s.n)}" onerror="phErr(this)"><div class="dcap"><a href="${phPage(s.ph)}" target="_blank" rel="noopener">Foto: ${esc(s.ph.a)} · ${esc(s.ph.l)}</a></div>`:""}
+  <small style="color:var(--mute)">${i===0?"Start":"Stop "+i} · ${esc(s.t)}</small><h2 style="font-size:22px;margin-top:2px">${esc(s.n)}</h2>
+  <div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
+  <div class="pb">${i===0?"":`<button class="btn pri" data-dgo="${i}">Navigeer hierheen</button><button class="btn" data-ddone="${i}">${dn?"Niet gezien":"Afvinken"}</button>`}<button class="btn" data-dmap="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`;
+  $("detail").hidden=false;$("dbox").scrollTop=0;
+}
+const closeDetail=()=>{$("detail").hidden=true};
+$("detail").addEventListener("click",e=>{
+  if(e.target===$("detail")||e.target.closest("#dclose")){closeDetail();return}
+  const n=e.target.closest("[data-dnav]");if(n){openDetail(+n.dataset.dnav);return}
+  const g=e.target.closest("[data-dgo]");if(g){closeDetail();chooseTarget(+g.dataset.dgo,false);return}
+  const d=e.target.closest("[data-ddone]");if(d){toggleDone(+d.dataset.ddone);openDetail(+d.dataset.ddone);return}
+  const m=e.target.closest("[data-dmap]");if(m){closeDetail();const j=+m.dataset.dmap;if(mode){mode=0;paintButton()}if(pins[j])pins[j].openPopup()}
+});
+addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("detail").hidden)closeDetail()});
 /* Inklappen: standaard is alleen de huidige stop open; daarna onthoudt de app wat je zelf open- of dichtklapt. */
 let openState={};
 const isOpen=(i,n)=>openState[day+"-"+i]!==undefined?openState[day+"-"+i]:i===n;
@@ -339,7 +369,7 @@ function renderSheet(){
   $("list").innerHTML=st.map((s,i)=>{const dn=isDone(i),op=isOpen(i,n);return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""} ${op?"open":""}">
    ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
    <div><button class="tog" data-tog="${i}" aria-expanded="${op}"><h3>${esc(s.n)}</h3><span class="tm">${esc(s.t)}</span><span class="car" aria-hidden="true"></span></button>
-   <div class="body">${phHtml(s,960,"ph")}<div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
+   <div class="body">${phHtml(s,960,"ph").replace("<img ",`<img data-more="${i}" style="cursor:zoom-in" `)}<div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
    ${i===0?"":`<div class="links"><button class="btn" data-show="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div></div></li>`}).join("");
   $("allbtn").textContent=st.every((x,i)=>isOpen(i,n))?"Alles dichtklappen":"Alles openklappen";
   setMini(nx?`<b>${esc(nx.n)}</b><span id="minfo">${own?"Gekozen bestemming":"Volgende stop "+n+" van "+tot}</span>`:"<b>Alles gezien!</b>");
@@ -482,6 +512,7 @@ paintButton();
 $("list").addEventListener("click",e=>{
   const b=e.target.closest(".chk[data-i]");
   if(b){toggleDone(+b.dataset.i);return}
+  const mo=e.target.closest("img[data-more]");if(mo){openDetail(+mo.dataset.more);return}
   const tg=e.target.closest("[data-tog]");
   if(tg){const i=+tg.dataset.tog,li=tg.closest("li"),op=!li.classList.contains("open");openState[day+"-"+i]=op;li.classList.toggle("open",op);tg.setAttribute("aria-expanded",String(op));
     const n=navIdx();$("allbtn").textContent=S().every((x,j)=>isOpen(j,n))?"Alles dichtklappen":"Alles openklappen";return}

@@ -325,7 +325,7 @@ function drawPins(){
   stopsLayer.clearLayers();const n=navIdx();
   pins=S().map((s,i)=>{const cls=i===0?"home":(isDone(i)?"done":(i===n?"cur":""));
     const m=L.marker([s.a,s.o],{icon:L.divIcon({className:"pin "+cls,html:`<div>${i===0?"H":i}</div>`,iconSize:i===n?[36,36]:[30,30]}),zIndexOffset:i===n?1000:0,title:s.n}).addTo(stopsLayer);
-    m.bindPopup(()=>popHtml(i),{className:"pop",maxWidth:260,minWidth:220,maxHeight:Math.max(260,Math.round(innerHeight*.6)),offset:[0,-10],autoPanPaddingTopLeft:[10,60],autoPanPaddingBottomRight:[70,80]});
+    m.bindPopup(()=>popHtml(i),{className:"pop",maxWidth:260,minWidth:220,maxHeight:Math.max(260,Math.round(innerHeight*.6)),offset:[0,-10],autoPan:false});
     m.on("click",()=>{if(!document.body.classList.contains("full")){const el=$("s"+i);if(el)el.scrollIntoView({behavior:"smooth",block:"nearest"})}});
     return m});
 }
@@ -348,8 +348,19 @@ function chooseTarget(i,fromMap){
   if(me&&watch!==null){if(mode===0){mode=1;paintButton()}render()}
   else{mode=0;paintButton();render();if(!fromMap)map.setView([s.a,s.o],17);quickMsg("Bestemming gekozen. Tik op de locatieknop voor de looproute hierheen.")}
 }
+/* Pop-up en pin samen midden in het zichtbare deel van de kaart zetten (ook na het laden van de foto, want dan wordt de pop-up hoger). */
+function centerPopup(pop){
+  const el=pop.getElement(),src=pop._source,ic=src&&src._icon;if(!el||!ic||!map.hasLayer(pop))return;
+  const mr=$("map").getBoundingClientRect(),pr=el.getBoundingClientRect(),ir=ic.getBoundingClientRect();
+  let top=mr.top+10,bot=mr.bottom-10;const mini=$("mini");
+  if(document.body.classList.contains("full")&&mini&&mini.offsetParent){bot=Math.min(bot,mini.getBoundingClientRect().top-10)}
+  const bTop=pr.top,bBot=ir.bottom,cx=(pr.left+pr.right)/2,vcx=(mr.left+mr.right)/2;
+  const dy=(bBot-bTop)>(bot-top)?bTop-top:(bTop+bBot)/2-(top+bot)/2,dx=cx-vcx;
+  if(Math.abs(dx)>4||Math.abs(dy)>4)map.panBy([Math.round(dx),Math.round(dy)],{animate:true,duration:.35});
+}
 map.on("popupopen",ev=>{
   const el=ev.popup.getElement();if(!el)return;
+  if(mode===0){const pop=ev.popup;requestAnimationFrame(()=>centerPopup(pop));el.querySelectorAll("img").forEach(im=>{if(!im.complete)im.addEventListener("load",()=>{pop.update();setTimeout(()=>centerPopup(pop),30)},{once:true})})}
   el.querySelectorAll("[data-pgo]").forEach(x=>x.onclick=()=>{map.closePopup();chooseTarget(+x.dataset.pgo,true)});
   el.querySelectorAll("[data-pdone]").forEach(x=>x.onclick=()=>{map.closePopup();toggleDone(+x.dataset.pdone)});
   el.querySelectorAll("[data-more]").forEach(x=>x.onclick=()=>{map.closePopup();openDetail(+x.dataset.more)});

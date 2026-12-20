@@ -297,9 +297,26 @@ let plans={};try{plans=JSON.parse(localStorage.getItem(KEY+"-plans"))||{}}catch(
 const savePlans=()=>{try{localStorage.setItem(KEY+"-plans",JSON.stringify(plans))}catch(e){}};
 const planFor=d=>{const P=plans[d];return Array.isArray(P)&&P.length&&P.every(x=>ALL[x.k])?P:null};
 function S(){
-  const P=planFor(day);if(!P)return DAYS[day].stops;
-  const h=Object.assign({},DAYS[day].stops[0],{d:"Opnieuw gepland vanaf het hotel."});
-  return [h,...P.map(x=>Object.assign({},ALL[x.k],{t:x.t}))];
+  const P=planFor(day);let L;
+  if(!P)L=DAYS[day].stops;else{const h=Object.assign({},DAYS[day].stops[0],{d:"Opnieuw gepland vanaf het hotel."});L=[h,...P.map(x=>Object.assign({},ALL[x.k],{t:x.t}))]}
+  const lv=liveFor();if(!lv)return L;
+  return L.map((st,i)=>i>0&&!done[st.k]&&lv.times[st.k]?Object.assign({},st,{t:lv.times[st.k],live:true}):st);
+}
+/* Bijgewerkte tijden: na afvinken of bij het starten van navigatie opnieuw gerekend vanaf nu en je huidige plek. */
+let live=null;try{live=JSON.parse(localStorage.getItem(KEY+"-live"))}catch(e){live=null}
+const liveFor=()=>live&&live.day===day&&live.date===new Date().toDateString()?live:null;
+const saveLive=()=>{try{localStorage.setItem(KEY+"-live",JSON.stringify(live))}catch(e){}};
+function clearLive(){live=null;saveLive()}
+function recalcLive(){
+  live=null;const st=S();let from=null;
+  if(me)from=[me[0],me[1]];
+  else{for(let i=st.length-1;i>0;i--)if(done[st[i].k]){from=pt(st[i]);break}}
+  if(!from)from=pt(st[0]);
+  const rest=st.map((x,i)=>i).filter(i=>i>0&&!done[st[i].k]);
+  if(target!=null&&rest.includes(target)){rest.splice(rest.indexOf(target),1);rest.unshift(target)}
+  const now=new Date();let t=now.getHours()*60+now.getMinutes(),p=from;const times={};
+  rest.forEach(i=>{const x=st[i];t+=legMin(dist(p,pt(x))*1.3);if(isEve(x)&&t<17*60)t=17*60;times[x.k]=hm(t);t+=dwell(x);p=pt(x)});
+  live={day,date:now.toDateString(),times,end:hm(t),n:rest.length};saveLive();
 }
 const isDone=i=>i>0&&!!done[S()[i].k];
 const nextIdx=()=>S().findIndex((s,i)=>i>0&&!isDone(i));
@@ -348,9 +365,9 @@ const askRemove=n=>confirm(`"${n}" uit de route halen?\n\nDit is iets anders dan
 function removeStop(i){const keys=S().slice(1).map(x=>x.k),k=S()[i].k;const q=keys.indexOf(k);if(q<0)return;keys.splice(q,1);
   if(!keys.length){alert("Dit is de laatste stop van de dag; die kan er niet uit.");return}
   plans[day]=timeline(keys).list;savePlans();applyPlan(`"${ALL[k].n}" is uit de route gehaald.`)}
-function toggleDone(i){const k=S()[i].k;if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;render()}
+function toggleDone(i){const k=S()[i].k;if(done[k])delete done[k];else{done[k]=true;if(target===i)clearTarget()}save();lastNav=null;recalcLive();render()}
 function chooseTarget(i,fromMap){
-  const s=S()[i];target=i;saveTarget();lastNav=null;
+  const s=S()[i];target=i;saveTarget();lastNav=null;recalcLive();
   if(canRotate&&map.getBearing()&&mode!==2)map.setBearing(0);
   if(me&&watch!==null){if(mode===0){mode=1;paintButton()}render()}
   else{mode=0;paintButton();render();if(!fromMap)map.setView([s.a,s.o],17);quickMsg("Bestemming gekozen. Tik op de locatieknop voor de looproute hierheen.")}
@@ -409,18 +426,18 @@ function renderSheet(){
   $("ptxt").textContent=`${cnt} / ${tot} gezien`;$("pbar").style.width=(cnt/tot*100)+"%";
   if(!$("km").textContent)$("km").textContent=planFor(day)?"nieuw plan":DAYS[day].km;
   const nx=n<0?null:st[n];
-  $("next").innerHTML=nx?`<small>${own?`Gekozen bestemming · stop ${n}`:`Volgende stop · ${n} van ${tot} · ${esc(nx.t)}`}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
+  $("next").innerHTML=nx?`<small>${own?`Gekozen bestemming · stop ${n}`:`Volgende stop · ${n} van ${tot} · ${nx.live?"≈ ":""}${esc(nx.t)}`}${liveFor()?` · klaar ≈ ${liveFor().end}`:""}</small><h2>${esc(nx.n)}</h2><div class="info" id="navinfo">${me?"":"Tik op de locatieknop voor je locatie en de looproute"}</div>
    <div class="btns"><button class="btn" id="navgo">Toon looproute</button><a class="btn alt" href="${gm(nx)}" target="_blank" rel="noopener">Google</a><a class="btn alt" href="${am(nx)}" target="_blank" rel="noopener">Apple</a>${own?`<button class="btn alt" id="backroute">Terug naar route</button>`:""}</div>`
    :`<small>Klaar voor vandaag</small><h2>Alles gezien!</h2><div class="btns"><a class="btn" href="${gm(HOTEL)}" target="_blank" rel="noopener">Terug naar het hotel</a></div>`;
-  if(nx)$("navgo").onclick=()=>{if(mode===0)setMode(1);else updateNav(true)};
-  if(own)$("backroute").onclick=()=>{clearTarget();lastNav=null;render()};
+  if(nx)$("navgo").onclick=()=>{recalcLive();if(mode===0)setMode(1);else{renderSheet();updateNav(true)}};
+  if(own)$("backroute").onclick=()=>{clearTarget();lastNav=null;recalcLive();render()};
   $("list").innerHTML=st.map((s,i)=>{const dn=isDone(i),op=isOpen(i,n);return`<li id="s${i}" class="${dn?"done":""} ${i===n?"cur":""} ${op?"open":""}">
    ${i===0?`<div class="chk" aria-hidden="true">H</div>`:`<button class="chk" data-i="${i}" aria-pressed="${!!dn}" aria-label="${esc(s.n)} afvinken">${dn?"✓":i}</button>`}
-   <div><button class="tog" data-tog="${i}" aria-expanded="${op}"><h3>${esc(s.n)}</h3><span class="tm">${esc(s.t)}</span><span class="car" aria-hidden="true"></span></button>
+   <div><button class="tog" data-tog="${i}" aria-expanded="${op}"><h3>${esc(s.n)}</h3><span class="tm">${s.live?"≈ ":""}${esc(s.t)}</span><span class="car" aria-hidden="true"></span></button>
    <div class="body">${phHtml(s,960,"ph").replace("<img ",`<img data-more="${i}" style="cursor:zoom-in" `)}<div class="meta">${s.g.map(g=>`<span class="tag">${esc(g)}</span>`).join("")}</div><p>${esc(s.d)}</p>
    ${i===0?"":`<div class="links"><button class="btn" data-show="${i}">Op kaart</button><a class="btn" href="${gm(s)}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${am(s)}" target="_blank" rel="noopener">Apple</a></div>`}</div></div></li>`}).join("");
   $("allbtn").textContent=st.every((x,i)=>isOpen(i,n))?"Alles dichtklappen":"Alles openklappen";
-  setMini(nx?`<b>${esc(nx.n)}</b><span id="minfo">${own?"Gekozen bestemming":"Volgende stop "+n+" van "+tot}</span>`:"<b>Alles gezien!</b>");
+  setMini(nx?`<b>${esc(nx.n)}</b><span id="minfo">${own?"Gekozen bestemming":"Volgende stop "+n+" van "+tot}${liveFor()?" · klaar ≈ "+liveFor().end:""}</span>`:"<b>Alles gezien!</b>");
 }
 function render(){renderSheet();drawPins();if(me)updateNav(true);else if(navLine){map.removeLayer(navLine);navLine=null}}
 
@@ -631,7 +648,7 @@ $("pcancel").onclick=()=>{$("plan").hidden=true};
 $("plan").addEventListener("click",e=>{if(e.target===$("plan"))$("plan").hidden=true});
 $("pgo").onclick=()=>{const r=order(picked());plans[day]=r.list;savePlans();applyPlan("Nieuw plan gemaakt: "+r.list.length+" stops vanaf het hotel.")};
 $("prestore").onclick=()=>{delete plans[day];savePlans();applyPlan("Oorspronkelijke dag hersteld.")};
-function applyPlan(msg){$("plan").hidden=true;target=null;saveTarget();openState={};lastNav=null;asked={};$("km").textContent="";map.closePopup();render();drawDay();fitDay();quickMsg(msg)}
+function applyPlan(msg){clearLive();$("plan").hidden=true;target=null;saveTarget();openState={};lastNav=null;asked={};$("km").textContent="";map.closePopup();render();drawDay();fitDay();quickMsg(msg)}
 $("replanbtn").onclick=openPlan;
 /* ---- Plan bewerken: slepen, omhoog/omlaag, verwijderen, toevoegen; per stuk looptijd (en OV-link bij lange stukken) ---- */
 let ed=null,edSeq=0;
